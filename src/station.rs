@@ -184,6 +184,7 @@ pub struct Entry {
 pub struct Station {
     pub panel_mode: crate::faceplate::PanelMode,
     pub lesson: Option<Box<Station>>,
+    pub practice: Option<crate::tour::Practice>,
     pub guide: crate::guide::Guide,
     pub artwork: Option<crate::faceplate::Artwork>,
     pub settings: Settings,
@@ -223,6 +224,7 @@ impl Station {
         Self {
             panel_mode: Default::default(),
             lesson: None,
+            practice: None,
             guide: Default::default(),
             settings,
             locked,
@@ -338,6 +340,9 @@ impl Station {
 
     pub fn enter(&mut self) {
         if let Ok(n) = self.digits.parse() {
+            if let Some(practice) = &mut self.practice {
+                practice.entered_channel = Some(n);
+            }
             self.tune(n);
         }
         self.digits.clear();
@@ -352,7 +357,7 @@ impl Station {
         self.log.truncate(100);
     }
 
-    fn receive(&mut self, call: Call) {
+    pub(crate) fn receive(&mut self, call: Call) {
         if !self.powered || !call.destination.matches(self.ship(), &self.settings.group) {
             return;
         }

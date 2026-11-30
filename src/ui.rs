@@ -157,16 +157,7 @@ impl Station {
     }
 
     fn radio_view(&mut self, ui: &mut Ui) {
-        if ui
-            .button(tr(
-                self.settings.german,
-                "Guide me through a call",
-                "Geführter Ruf (Englisch)",
-            ))
-            .clicked()
-        {
-            self.start_lesson();
-        }
+        ui.horizontal_wrapped(|ui| self.tutorial_menu(ui));
         self.faceplate(ui, None);
         ui.horizontal_wrapped(|ui| {
             ui.small(if self.link.is_some() {
@@ -230,7 +221,7 @@ impl Station {
         }
     }
 
-    fn position_view(&mut self, ui: &mut Ui) {
+    pub(crate) fn position_view(&mut self, ui: &mut Ui) {
         let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
@@ -313,7 +304,7 @@ impl Station {
         );
     }
 
-    fn directory_view(&mut self, ui: &mut Ui) {
+    pub(crate) fn directory_view(&mut self, ui: &mut Ui) {
         let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
@@ -395,7 +386,7 @@ impl Station {
         }
     }
 
-    fn shore_view(&mut self, ui: &mut Ui) {
+    pub(crate) fn shore_view(&mut self, ui: &mut Ui) {
         let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
@@ -470,7 +461,7 @@ impl Station {
         });
     }
 
-    fn network_view(&mut self, ui: &mut Ui) {
+    pub(crate) fn network_view(&mut self, ui: &mut Ui) {
         let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
@@ -484,7 +475,10 @@ impl Station {
                 "Hub hostname or IP and port",
                 "Hostname oder IP-Adresse und Port der Zentrale",
             ));
-            ui.text_edit_singleline(&mut self.settings.remote);
+            ui.add_enabled(
+                self.practice.is_none(),
+                egui::TextEdit::singleline(&mut self.settings.remote),
+            );
             if self.link.is_some() {
                 if ui.button(tr(de, "Disconnect", "Trennen")).clicked() {
                     self.link = None;
@@ -527,7 +521,10 @@ impl Station {
                     "Listen IP and port · use 0.0.0.0:9540 to accept LAN peers",
                     "Lokale IP und Port · 0.0.0.0:9540 für Verbindungen aus dem LAN",
                 ));
-                ui.text_edit_singleline(&mut self.settings.bind);
+                ui.add_enabled(
+                    self.practice.is_none(),
+                    egui::TextEdit::singleline(&mut self.settings.bind),
+                );
                 if ui.button(tr(de, "Start hub", "Zentrale starten")).clicked() {
                     match Hub::start(self.settings.bind.trim()) {
                         Ok(hub) => self.hub = Some(hub),
@@ -538,7 +535,7 @@ impl Station {
         });
     }
 
-    fn settings_view(&mut self, ui: &mut Ui) {
+    pub(crate) fn settings_view(&mut self, ui: &mut Ui) {
         let de = self.settings.german;
         ui.heading(tr(self.settings.german, "Settings", "Einstellungen"));
         card(ui, |ui| {
@@ -611,7 +608,9 @@ impl Station {
                     .clicked()
                 {
                     let locked = self.locked.clone();
-                    *self = Station::new(Default::default(), locked, false);
+                    let practice = self.practice.take();
+                    *self = Station::new(Default::default(), locked, self.smoke);
+                    self.practice = practice;
                     self.notice = "Factory settings restored.".into();
                 }
                 if ui.button(tr(de, "Cancel", "Abbrechen")).clicked() {
@@ -621,7 +620,7 @@ impl Station {
         }
     }
 
-    fn log_view(&mut self, ui: &mut Ui) {
+    pub(crate) fn log_view(&mut self, ui: &mut Ui) {
         let de = self.settings.german;
         ui.heading(tr(self.settings.german, "Call log", "Rufprotokoll"));
         if self.log.is_empty() {
@@ -788,17 +787,7 @@ impl eframe::App for Station {
                         self.page_item(ui, Page::Network, tr(de, "Network", "Netzwerk"));
                     });
                     ui.menu_button(tr(de, "Help", "Hilfe"), |ui| {
-                        if ui
-                            .button(tr(
-                                de,
-                                "Guide me through a call",
-                                "Geführter Ruf (Englisch)",
-                            ))
-                            .clicked()
-                        {
-                            self.start_lesson();
-                            ui.close();
-                        }
+                        self.tutorial_menu(ui);
                         if ui
                             .button(tr(de, "User guide", "Benutzerhandbuch (Englisch)"))
                             .clicked()

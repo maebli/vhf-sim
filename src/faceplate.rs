@@ -2,7 +2,7 @@ use crate::radio::{self, Category, NATURES};
 use crate::station::{CallType, Station};
 use crate::tour::{GOLD, Target};
 use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, TextureHandle, Ui, pos2, vec2};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const WIDTH: f32 = 2043.0;
 const HEIGHT: f32 = 770.0;
@@ -277,6 +277,9 @@ impl Station {
     }
 
     pub(crate) fn soft_key(&mut self, row: usize) {
+        if let Some(practice) = &mut self.practice {
+            practice.last_key = Some(Target::Soft(row));
+        }
         match self.soft_keys()[row] {
             SoftKey::Ack | SoftKey::Ok => self.accept(),
             SoftKey::Silence => self.silence(),
@@ -531,10 +534,34 @@ impl Station {
         ui.painter()
             .image(art.face.id(), rect, FULL_IMAGE, Color32::WHITE);
         self.screen(ui, &panel, &art.glyphs);
+        let cover = panel.rect(1309.0, 264.0, 411.0, 228.0);
+        let cover_open = self
+            .compose
+            .as_ref()
+            .is_some_and(|form| form.kind == CallType::Distress);
+        if self.powered && cover_open {
+            ui.painter()
+                .image(art.open_cover.id(), cover, FULL_IMAGE, Color32::WHITE);
+        }
         let target = hint.map(|key| match key {
             Target::Soft(row) => (831.0, [83.0, 244.0, 402.0, 559.0][row], 58.0),
             Target::Enter => (1238.0, 646.0, 58.0),
             Target::Cancel => (966.0, 646.0, 58.0),
+            Target::Digit(n) => {
+                let i = if n == 0 { 10 } else { usize::from(n - 1) };
+                (
+                    [966.0, 1103.0, 1238.0][i % 3],
+                    [169.0, 328.0, 487.0, 646.0][i / 3],
+                    58.0,
+                )
+            }
+            Target::Watch => (604.0, 522.0, 58.0),
+            Target::Sixteen => (414.0, 522.0, 58.0),
+            Target::Watts => (535.0, 646.0, 58.0),
+            Target::Lamp => (724.0, 646.0, 58.0),
+            Target::Squelch => (1434.0, 626.0, 102.0),
+            Target::Cover => (1514.0, 378.0, 105.0),
+            Target::Distress => (1397.0, 380.0, 58.0),
             Target::Power => (1434.0, 129.0, 102.0),
         });
         if let Some((x, y, radius)) = target {
@@ -613,28 +640,36 @@ impl Station {
             self.key();
             self.settings.backlight = (self.settings.backlight + 1) % 6;
         }
-        let cover = panel.rect(1309.0, 264.0, 411.0, 228.0);
-        if self
-            .compose
-            .as_ref()
-            .is_some_and(|form| form.kind == CallType::Distress)
-        {
-            ui.painter()
-                .image(art.open_cover.id(), cover, FULL_IMAGE, Color32::WHITE);
+        if cover_open {
             let button = panel.control(
                 ui,
                 "distress-send",
                 panel.rect(1347.0, 335.0, 98.0, 98.0),
-                Sense::click(),
+                Sense::drag(),
                 "Hold 5 seconds to send distress alert",
             );
-            if button.is_pointer_button_down_on() && button.hovered() && ui.input(|i| i.focused) {
-                let start = self.hold.get_or_insert_with(Instant::now);
-                if start.elapsed().as_secs() >= 5 {
-                    self.hold = None;
-                    self.send_composed();
-                }
-            } else {
+            let (focused, pressed, down, released) = ui.input(|i| {
+                (
+                    i.focused,
+                    i.pointer.primary_pressed(),
+                    i.pointer.primary_down(),
+                    i.pointer.primary_released(),
+                )
+            });
+            if !focused || !button.contains_pointer() {
+                self.hold = None;
+            } else if pressed && down && button.is_pointer_button_down_on() {
+                self.hold = Some(Instant::now());
+            }
+            if (down || released)
+                && self
+                    .hold
+                    .is_some_and(|start| start.elapsed() >= Duration::from_secs(5))
+            {
+                self.hold = None;
+                self.send_composed();
+            }
+            if !down {
                 self.hold = None;
             }
             if panel
@@ -670,6 +705,9 @@ impl Station {
 
     pub(crate) fn panel_key(&mut self, key: char) {
         if key == 'C' {
+            if let Some(practice) = &mut self.practice {
+                practice.last_key = Some(Target::Cancel);
+            }
             self.panel_mode =
                 if self.compose.is_some() || matches!(self.panel_mode, PanelMode::Log(_)) {
                     PanelMode::Dsc
