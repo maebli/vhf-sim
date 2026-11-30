@@ -4,6 +4,7 @@ permissions:
   contents: read
 jobs:
   build:
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -12,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev xvfb
       - run: rustup update stable --no-self-update
       - run: rustup component add --toolchain stable rustfmt clippy
       - run: cargo +stable fmt --check

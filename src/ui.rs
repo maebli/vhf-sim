@@ -939,8 +939,17 @@ impl eframe::App for Station {
                         Page::Settings => self.settings_view(ui),
                     });
             });
-        if self.smoke && ctx.cumulative_frame_nr() >= 2 {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        if self.smoke && ctx.cumulative_frame_nr() == 2 {
+            let viewport = ctx.clone();
+            ctx.request_screenshot(move |image| {
+                let sample = image.pixels.iter().step_by(31);
+                assert!(
+                    sample.clone().any(|color| color.g() > 160)
+                        && sample.clone().any(|color| color.g() < 80),
+                    "The radio display did not render."
+                );
+                viewport.send_viewport_cmd(egui::ViewportCommand::Close);
+            });
         }
     }
 }

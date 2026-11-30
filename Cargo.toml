@@ -8,6 +8,13 @@ description = "Maritime VHF and DSC desktop training simulator"
 
 [dependencies]
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence", "clipboard"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "persistence", "clipboard"] }
 rodio = { version = "0.20", default-features = false, features = ["wav"] }
 serde = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(windows))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["glow", "x11", "wayland"] }
+
+[target.'cfg(windows)'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
