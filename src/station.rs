@@ -32,6 +32,8 @@ pub struct Settings {
     pub exam: bool,
     pub sounds: bool,
     pub contrast: bool,
+    pub backlight: u8,
+    pub key_beeps: bool,
     pub volume: f32,
     pub squelch: f32,
     pub directory: BTreeMap<String, String>,
@@ -61,6 +63,8 @@ impl Default for Settings {
             exam: false,
             sounds: true,
             contrast: false,
+            backlight: 5,
+            key_beeps: true,
             volume: 0.5,
             squelch: 0.6,
             directory: BTreeMap::new(),
@@ -298,6 +302,7 @@ impl Station {
 
     pub fn key(&self) {
         if self.settings.sounds
+            && self.settings.key_beeps
             && self.powered
             && let Some(audio) = &self.audio
         {

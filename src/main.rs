@@ -2,6 +2,7 @@
 
 mod audio;
 mod gps;
+mod legacy;
 mod network;
 mod protocol;
 mod radio;
@@ -21,6 +22,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!(
                     "VHF-Sim · Maritime radio trainer\n\nUsage: vhf-sim [--mmsi NNNNNNNNN] [--smoke-test]\n\n--mmsi        Lock the vessel identity for this session\n--smoke-test  Render the desktop and exit"
                 );
+                return Ok(());
+            }
+            "--version" | "-V" => {
+                println!("vhf-sim {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
             }
             "--mmsi" => {
@@ -53,6 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let settings = cc
                 .storage
                 .and_then(|s| eframe::get_value(s, "station"))
+                .or_else(legacy::previous_settings)
                 .unwrap_or_default();
             Ok(Box::new(Station::new(settings, locked, smoke)))
         }),

@@ -1,208 +1,40 @@
 # VHF-Sim
 
-Copyright (c) 2021 Mario Konrad (mario.konrad@gmx.net)
+VHF-Sim is a desktop simulator for practicing maritime VHF and digital selective calling (DSC). This Rust and egui fork continues [Mario Konrad’s Simrad RD68 simulator](https://github.com/mariokonrad/vhf-sim). Calls travel between simulated stations on the computer or over TCP.
 
+![Radio console with channel 16 selected, a channel keypad and DSC controls](doc/vhf-sim.png)
 
-Simulates a VHF radio for maritime navigation. The purpose of this software
-to learn and practice the handling of radio infrastructure, usually found
-on pleasure crafts.
+## Run
 
-It is also useful for SRC exams.
+Install Rust 1.95 or later with Cargo. On Windows, use the MSVC toolchain and Visual Studio C++ Build Tools. On macOS, install the Xcode Command Line Tools. On Ubuntu, install the native build dependencies first.
 
-## Usage
+```sh
+sudo apt-get install build-essential pkg-config libasound2-dev libxkbcommon-x11-dev libwayland-dev libgl1-mesa-dev
+```
 
-The VHF simulator has one main window, showing the simulated VHF and a menu.
-Use the buttons shown on the simulation to use it. If it is unclear where
-usable areas are, use the menu `View / Show Buttons` to reveal all existing
-buttons.
+From the repository directory, run the simulator.
 
-![vhf-sim](doc/vhf-sim.png)
+```sh
+cargo run --release --locked
+```
 
-### Features
+To lock the vessel MMSI for one session, run `cargo run --release --locked -- --mmsi 232123456`. The [desktop workflow](https://github.com/maebli/vhf-sim/actions/workflows/desktop.yml) also builds native executables. Open a successful run and download the artifact for your operating system. On Linux and macOS, extract the enclosed tar archive to preserve execute permissions.
 
-- Simulation (partial) of an Simrad-RD68 VHF radio.
-- All "buttons" displayed by the VHF front end are usable.
-- Simulates an "empty" (factory reset) device as well.
-- Contains a pseudo GPS unit to provide position, or enter it manually.
-  Also simulates the loss of GPS signal.
-- Use DSC function to do routine, safety, urgency calls, as
-  well as distress alerts.
-- Simulates DSC calls from a shore station.
-- Communicate with other instances of the simulator, either on
-  the same PC or over network, to simulate DSC calls and distress
-  alerts.
-- Fullscreen mode.
-- Exam mode. This disables repeated distress alerts. Useful for exam
-  situations (SRC).
+## Practice a call
 
-### Menu
+1. Open **Settings** and enter a nine-digit vessel MMSI. Use **GPS** to select a simulated fix, enter a manual position or practice signal loss.
+2. Open **Radio** and select **DSC call**. The routine call starts with the local shore station as its destination. Choose a working channel and select **Transmit call**.
+3. Open **Shore station** and select **Acknowledge**. Return to **Radio** to see the assigned channel. **Call log** records both messages.
+4. To practice receiving, select **Send from shore**. On the radio, select **Accept & tune** to handle the incoming call.
 
-- `File / VHF Preferences`
-  : general configuration of the simulator
-- `File / GPS`
-  : a primitive GPS simulation to feed static positional information
-    to the VHF simulation
-- `File / Exam Mode`
-  : toggles between normal mode and exam mode. In exam mode, the VHF simulation
-    behaves slighly different, for example distress alerts are not being sent
-    every 5 minutes. This is particularly useful in an exam situation for the SRC.
-- `Communication / Control Center`
-  : simulates a communication peer, to receive and confirm DSC calls sent by the
-    simulation. Also able to call the simulation. This is a very rudimentary
-    simulation of a sea or shore station and is useful to learn how the VHF
-    simlator behaves in DSC mode.
-- `Communication / Connection Preferences`
-  : configuration dialog for communication over TCP to a communications hub.
-- `Communication / Open Connection`
-  : Opens a configured communication to the communications hub.
-- `Communication / Close Connection`
-  : closes an open communication channel.
-- `Communication / Communications Hub`
-  : control of a communications hub. Useful if you like to use two or more VHF
-    simulators at the same time, either local or over a network. The communication
-    is TCP based. This is useful if you like to learn how the simulation behaves
-    with DSC calls of all types in conjunction with other sea stations. Only one
-    enabled communications hub is necessary to use this feature.
-- `View / Fullscreen`
-  : toggles between window mode and fullscreen
-- `View / Show Buttons`
-  : reveals all buttons of the simulation. All areas usable by the mouse will
-    be highlighted in red color.
-- `Help / About`
-  : information about the simulation
-- `Help / About Qt`
-  : information about Qt
+The radio supports individual, group, safety, urgency and distress calls. Open the distress cover, select the nature of distress and hold the send button for five seconds. Exam mode suppresses repeat distress alerts. The directory stores station names and MMSIs. Settings and directory entries persist between sessions.
 
-### Keyboard
+Use the number keys to enter a channel, Enter to tune, Escape to cancel and F11 for full screen. From the radio console, F1 opens DSC, F2 opens GPS, F3 opens the directory and F4 opens the log.
 
-It is possible to use the computer keyboard, following keys are defined:
+## Connect two simulators
 
-| Key            | Function within the Simulator |
-|----------------|-------------------------------|
-| 0 ..9          | 0 .. 9                        |
-| F1 .. F4       | Soft 1 .. Soft 4              |
-| RETURN         | E                             |
-| ENTER (numpad) | E                             |
-| ESC            | C                             |
-
-### Commandline Parameters
-
-~~~
---mmsi MMSI : defines a non-modifyable MMSI for the VHF instance
-~~~
+Start two instances with different MMSIs. On one instance, open **Network** and select **Start hub**. On both instances, select **Connect**. The default address is `127.0.0.1:9540`. For a LAN exercise, bind the hub to its LAN IP and port and enter that address on each vessel. A connected vessel sends its calls through the hub. The hub uses the original simulator’s 89-byte TCP message format.
 
 ## License
 
-See file [LICENSE](License)
-
-## Technical
-
-**Note:** this is direct successor of the old implementation from 2007 (which was
-  for free but not open source). The old version was implemented in
-  `wxWidgets-2.8.12` and `OpenAL 1.15`. The current
-  software is not a complete overhaul, but merely a port with minor refactoring.
-  There is however, no guarantee of compatibility.
-
-Tested build environments: Linux, Windows (mingw), currently the packaging is done
-only for Windows.
-
-Formatted using `clang-format-3.7`.
-
-Language translations done using Qt's `linguist`, language files in directory `lang`.
-
-The software is written in C++ (some C++11) and Lua 5.1.1
-
-
-### Build on Linux
-
-Tested on Ubuntu 16.04, Ubuntu 18.04, Ubuntu 20.04
-
-#### Requirements
-
-- C++ Compiler, current supported/tested: GCC 4.9, GCC 5.3, GCC 7, GCC 8, GCC 9, GCC 10
-- Qt 5.5 (or newer)
-- cmake 3.12
-- git 2.6
-
-#### Build
-
-The environment variable `QTHOME` must be set properly.
-
-~~~{.sh}
-$ git clone https://github.com/mariokonrad/vhf-sim
-$ mkdir build
-$ cd build
-$ cmake -DCMAKE_BUILD_TYPE=Release ../vhf-sim
-$ make -j8
-~~~
-
-#### Using Docker
-
-There are docker files for various distributions and scripts to create and use
-the containers.
-
-Example: prepare Ubuntu 20.04 container and build the application:
-~~~{.sh}
-$ tools/docker/build.sh ubuntu2004
-$ tools/build-vhf-docker.sh ubuntu2004
-~~~
-
-The result is built in the directory `build-ubuntu2004`.
-
-
-### Build on Windows
-
-Tested on Windows 7 Professional 32bit
-
-#### Requirements
-
-Packages used to build:
-
-- Git 2.7.0
-- CMake 3.12
-- NSIS 2.50
-- Qt 5.5 MinGW 4.9
-
-#### Build
-
-The environment variable `QTHOME` must be set properly.
-
-On the console (`cmd.exe`, all necessary paths must be in order):
-
-~~~{.bat}
-> git clone https://github.com/mariokonrad/vhf-sim
-> mkdir build
-> cd build
-> cmake -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release ..\vhf-sim
-> cmake --build .
-> cpack
-~~~
-
-
-### Build on OSX
-
-Tested on Sierra, Catalina, Big Sur
-
-#### Requirements
-
-Packages used to build:
-
-- Git 2.19.0
-- CMake 3.12
-- Qt 5.10
-
-#### Build
-
-The environment variable `QTHOME` must be set properly.
-
-On the console:
-
-~~~{.sh}
-> git clone https://github.com/mariokonrad/vhf-sim
-> mkdir build
-> cd build
-> cmake -DCMAKE_BUILD_TYPE=Release ../vhf-sim
-> cmake --build .
-> cpack -G DragNDrop
-~~~
-
+Copyright © 2021 Mario Konrad. Distributed under the [GNU General Public License, version 3](LICENSE).

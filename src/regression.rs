@@ -200,3 +200,15 @@ fn tcp_hub_reassembles_split_and_coalesced_frames_without_echo() {
         std::io::ErrorKind::WouldBlock
     );
 }
+
+#[test]
+fn first_run_reads_the_original_qt_station_profile() {
+    let settings = crate::legacy::parse(
+        "[vhf]\nmmsi=232123456\ngroup=000000000\nlat=50-48N\nlon=001-18W\n[com]\nhost=localhost\nport=9540\n[global]\nlang=de_DE\nexam_mode=true\n[dir]\n1\\name=Harbour\n1\\mmsi=002320001\nsize=1",
+    );
+    assert_eq!(settings.ship, SHIP);
+    assert!(settings.group.is_empty() && settings.german && settings.exam);
+    assert_eq!(settings.directory["Harbour"], COAST);
+    assert_eq!(settings.remote, "localhost:9540");
+    assert_eq!(settings.manual.longitude, Some(-1.3));
+}

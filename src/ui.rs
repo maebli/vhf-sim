@@ -182,7 +182,7 @@ impl Station {
         } else if self.settings.contrast {
             Color32::WHITE
         } else {
-            MINT
+            MINT.gamma_multiply(0.55 + 0.09 * f32::from(self.settings.backlight.min(5)))
         };
         egui::Frame::new()
             .fill(screen)
@@ -442,6 +442,7 @@ impl Station {
     }
 
     fn position_view(&mut self, ui: &mut Ui) {
+        let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
             "Position & time",
@@ -449,9 +450,12 @@ impl Station {
         ));
         ui.horizontal_wrapped(|ui| {
             for (mode, label) in [
-                (PositionMode::Gps, "GPS simulator"),
-                (PositionMode::Manual, "Manual fix"),
-                (PositionMode::Lost, "Signal lost"),
+                (PositionMode::Gps, tr(de, "GPS simulator", "GPS-Simulator")),
+                (
+                    PositionMode::Manual,
+                    tr(de, "Manual fix", "Manuelle Position"),
+                ),
+                (PositionMode::Lost, tr(de, "Signal lost", "Signalverlust")),
             ] {
                 ui.selectable_value(&mut self.settings.mode, mode, label);
             }
@@ -461,10 +465,10 @@ impl Station {
                 PositionMode::Gps => {
                     coordinates(ui, &mut self.settings.gps_lat, &mut self.settings.gps_lon);
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("UTC override");
+                        ui.label(tr(de, "UTC override", "UTC vorgeben"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.settings.gps_time)
-                                .hint_text("System clock")
+                                .hint_text(tr(de, "System clock", "Systemzeit"))
                                 .char_limit(19),
                         );
                     });
@@ -478,35 +482,50 @@ impl Station {
                     edit_fix(ui, &mut self.settings.manual);
                 }
                 PositionMode::Lost => {
-                    ui.label("The radio has no GPS fix.");
+                    ui.label(tr(
+                        de,
+                        "The radio has no GPS fix.",
+                        "Das Funkgerät hat keine GPS-Position.",
+                    ));
                 }
             }
             ui.monospace(fix_line(&self.fix()));
         });
-        ui.collapsing("Import NMEA RMC fix", |ui| {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.nmea)
-                    .hint_text("$GPRMC,…*checksum")
-                    .char_limit(128),
-            );
-            if ui.button("Apply sentence").clicked() {
-                match gps::rmc(&self.nmea) {
-                    Ok(fix) => {
-                        self.settings.mode = if fix.latitude.is_some() {
-                            PositionMode::Manual
-                        } else {
-                            PositionMode::Lost
-                        };
-                        self.settings.manual = fix;
-                        self.notice = "GPS input applied.".into();
+        ui.collapsing(
+            tr(
+                de,
+                "Import NMEA RMC fix",
+                "Position aus NMEA-RMC übernehmen",
+            ),
+            |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.nmea)
+                        .hint_text("$GPRMC,…*checksum")
+                        .char_limit(128),
+                );
+                if ui
+                    .button(tr(de, "Apply sentence", "Datensatz übernehmen"))
+                    .clicked()
+                {
+                    match gps::rmc(&self.nmea) {
+                        Ok(fix) => {
+                            self.settings.mode = if fix.latitude.is_some() {
+                                PositionMode::Manual
+                            } else {
+                                PositionMode::Lost
+                            };
+                            self.settings.manual = fix;
+                            self.notice = "GPS input applied.".into();
+                        }
+                        Err(e) => self.notice = e.into(),
                     }
-                    Err(e) => self.notice = e.into(),
                 }
-            }
-        });
+            },
+        );
     }
 
     fn directory_view(&mut self, ui: &mut Ui) {
+        let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
             "Station directory",
@@ -519,7 +538,10 @@ impl Station {
             });
             edit_id(ui, "MMSI", &mut self.contact);
             ui.horizontal(|ui| {
-                if ui.button("Save station").clicked() {
+                if ui
+                    .button(tr(de, "Save station", "Station speichern"))
+                    .clicked()
+                {
                     let name = self.name.trim().to_owned();
                     if name.is_empty() || !radio::identity(&self.contact) {
                         self.notice = "Enter a name and a nine-digit MMSI.".into();
@@ -536,7 +558,9 @@ impl Station {
                         self.contact.clear();
                     }
                 }
-                if self.editing_contact.is_some() && ui.button("Cancel edit").clicked() {
+                if self.editing_contact.is_some()
+                    && ui.button(tr(de, "Cancel edit", "Abbrechen")).clicked()
+                {
                     self.name.clear();
                     self.contact.clear();
                     self.editing_contact = None;
@@ -549,7 +573,7 @@ impl Station {
             ui.horizontal_wrapped(|ui| {
                 ui.strong(name);
                 ui.monospace(id);
-                if ui.button("Edit").clicked() {
+                if ui.button(tr(de, "Edit", "Bearbeiten")).clicked() {
                     self.name.clone_from(name);
                     self.contact.clone_from(id);
                     self.editing_contact = Some(name.clone());
@@ -557,13 +581,13 @@ impl Station {
                 if ui
                     .add_enabled(
                         self.powered && self.waiting.is_none(),
-                        egui::Button::new("Call"),
+                        egui::Button::new(tr(de, "Call", "Anrufen")),
                     )
                     .clicked()
                 {
                     call = Some(id.clone());
                 }
-                if ui.button("Remove").clicked() {
+                if ui.button(tr(de, "Remove", "Entfernen")).clicked() {
                     remove = Some(name.clone());
                 }
             });
@@ -583,24 +607,41 @@ impl Station {
     }
 
     fn shore_view(&mut self, ui: &mut Ui) {
+        let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
             "Shore station",
             "Küstenfunkstelle",
         ));
-        edit_id(ui, "Station MMSI", &mut self.settings.shore);
-        edit_id(ui, "Group MMSI", &mut self.settings.shore_group);
-        ui.checkbox(&mut self.settings.monitor_all, "Monitor all local calls");
-        ui.collapsing("Station position and UTC", |ui| {
-            edit_fix(ui, &mut self.settings.shore_fix)
-        });
+        edit_id(
+            ui,
+            tr(de, "Station MMSI", "Stations-MMSI"),
+            &mut self.settings.shore,
+        );
+        edit_id(
+            ui,
+            tr(de, "Group MMSI", "Gruppen-MMSI"),
+            &mut self.settings.shore_group,
+        );
+        ui.checkbox(
+            &mut self.settings.monitor_all,
+            tr(de, "Monitor all local calls", "Alle lokalen Rufe empfangen"),
+        );
+        ui.collapsing(
+            tr(de, "Station position and UTC", "Stationsposition und UTC"),
+            |ui| edit_fix(ui, &mut self.settings.shore_fix),
+        );
         if self.link.is_some() {
-            ui.label("Vessel transmissions are routed to the connected hub.");
+            ui.label(tr(
+                de,
+                "Vessel transmissions are routed to the connected hub.",
+                "Das Funkgerät sendet an die verbundene Zentrale.",
+            ));
         }
         if let Some(call) = self.shore_inbox.clone() {
             card(ui, |ui| {
                 call_details(ui, &call);
-                if call.expects_ack() && ui.button("Acknowledge").clicked() {
+                if call.expects_ack() && ui.button(tr(de, "Acknowledge", "Bestätigen")).clicked() {
                     if radio::identity(&self.settings.shore) && !radio::group(&self.settings.shore)
                     {
                         let channel = if call.category == Category::Routine
@@ -621,17 +662,20 @@ impl Station {
                         self.notice = "Set a valid shore MMSI.".into();
                     }
                 }
-                if ui.button("Dismiss").clicked() {
+                if ui.button(tr(de, "Dismiss", "Schließen")).clicked() {
                     self.shore_inbox = None;
                 }
             });
         }
         card(ui, |ui| {
-            ui.strong("Call the vessel");
+            ui.strong(tr(de, "Call the vessel", "Schiff anrufen"));
             if self.shore_form.target.is_empty() {
                 self.shore_form.target = self.ship().to_owned();
             }
-            if ui.button("Address this vessel").clicked() {
+            if ui
+                .button(tr(de, "Address this vessel", "Dieses Schiff adressieren"))
+                .clicked()
+            {
                 self.shore_form.target = if self.shore_form.kind == CallType::Group {
                     self.settings.group.clone()
                 } else {
@@ -639,7 +683,10 @@ impl Station {
                 };
             }
             form(ui, &mut self.shore_form, true, &self.settings.directory);
-            if ui.button("Send from shore").clicked() {
+            if ui
+                .button(tr(de, "Send from shore", "Von Land senden"))
+                .clicked()
+            {
                 match self.shore_form.call(
                     &self.settings.shore,
                     &self.settings.shore_group,
@@ -653,17 +700,22 @@ impl Station {
     }
 
     fn network_view(&mut self, ui: &mut Ui) {
+        let de = self.settings.german;
         ui.heading(tr(
             self.settings.german,
             "Communications hub",
             "Kommunikationszentrale",
         ));
         card(ui, |ui| {
-            ui.strong("Vessel connection");
-            ui.label("Hub hostname or IP and port");
+            ui.strong(tr(de, "Vessel connection", "Verbindung des Schiffs"));
+            ui.label(tr(
+                de,
+                "Hub hostname or IP and port",
+                "Hostname oder IP-Adresse und Port der Zentrale",
+            ));
             ui.text_edit_singleline(&mut self.settings.remote);
             if self.link.is_some() {
-                if ui.button("Disconnect").clicked() {
+                if ui.button(tr(de, "Disconnect", "Trennen")).clicked() {
                     self.link = None;
                     self.notice = "Disconnected.".into();
                 }
@@ -671,9 +723,9 @@ impl Station {
                 .add_enabled(
                     self.dialing.is_none(),
                     egui::Button::new(if self.dialing.is_some() {
-                        "Connecting…"
+                        tr(de, "Connecting…", "Verbindet…")
                     } else {
-                        "Connect"
+                        tr(de, "Connect", "Verbinden")
                     }),
                 )
                 .clicked()
@@ -682,7 +734,7 @@ impl Station {
             }
         });
         card(ui, |ui| {
-            ui.strong("Host a hub");
+            ui.strong(tr(de, "Host a hub", "Zentrale betreiben"));
             if let Some(hub) = &self.hub {
                 ui.label(format!(
                     "Listening on {}  ·  {} peers",
@@ -695,13 +747,17 @@ impl Station {
                         peer.address, peer.station, peer.group
                     ));
                 }
-                if ui.button("Stop hub").clicked() {
+                if ui.button(tr(de, "Stop hub", "Zentrale stoppen")).clicked() {
                     self.hub = None;
                 }
             } else {
-                ui.label("Listen IP and port · use 0.0.0.0:9540 to accept LAN peers");
+                ui.label(tr(
+                    de,
+                    "Listen IP and port · use 0.0.0.0:9540 to accept LAN peers",
+                    "Lokale IP und Port · 0.0.0.0:9540 für Verbindungen aus dem LAN",
+                ));
                 ui.text_edit_singleline(&mut self.settings.bind);
-                if ui.button("Start hub").clicked() {
+                if ui.button(tr(de, "Start hub", "Zentrale starten")).clicked() {
                     match Hub::start(self.settings.bind.trim()) {
                         Ok(hub) => self.hub = Some(hub),
                         Err(e) => self.notice = e.to_string(),
@@ -712,37 +768,82 @@ impl Station {
     }
 
     fn settings_view(&mut self, ui: &mut Ui) {
+        let de = self.settings.german;
         ui.heading(tr(self.settings.german, "Settings", "Einstellungen"));
         card(ui, |ui| {
             if let Some(locked) = &self.locked {
                 ui.monospace(format!("Vessel MMSI  {locked}  (locked)"));
             } else {
-                edit_id(ui, "Vessel MMSI", &mut self.settings.ship);
+                edit_id(
+                    ui,
+                    tr(de, "Vessel MMSI", "Schiffs-MMSI"),
+                    &mut self.settings.ship,
+                );
             }
-            edit_id(ui, "Group MMSI", &mut self.settings.group);
+            edit_id(
+                ui,
+                tr(de, "Group MMSI", "Gruppen-MMSI"),
+                &mut self.settings.group,
+            );
             ui.checkbox(
                 &mut self.settings.exam,
-                "Exam mode · suppress repeat distress calls",
+                tr(
+                    de,
+                    "Exam mode · suppress repeat distress calls",
+                    "Prüfungsmodus · keine Wiederholung von Notrufen",
+                ),
             );
-            ui.checkbox(&mut self.settings.contrast, "High-contrast display");
-            ui.checkbox(&mut self.settings.sounds, "Radio audio");
-            ui.checkbox(&mut self.settings.german, "Deutsch · Navigation");
+            ui.checkbox(
+                &mut self.settings.contrast,
+                tr(de, "High-contrast display", "Hoher Anzeigekontrast"),
+            );
+            ui.add(
+                egui::Slider::new(&mut self.settings.backlight, 0..=5).text(tr(
+                    de,
+                    "Display backlight",
+                    "Displaybeleuchtung",
+                )),
+            );
+            ui.checkbox(
+                &mut self.settings.sounds,
+                tr(de, "Radio audio", "Funkgerät-Ton"),
+            );
+            ui.checkbox(
+                &mut self.settings.key_beeps,
+                tr(de, "Key beeps", "Tastentöne"),
+            );
+            ui.checkbox(&mut self.settings.german, "Deutsch");
             if self.audio.is_none() {
-                ui.label("No audio output available.");
+                ui.label(tr(
+                    de,
+                    "No audio output available.",
+                    "Kein Audioausgang verfügbar.",
+                ));
             }
         });
-        if !self.reset && ui.button("Factory reset…").clicked() {
+        if !self.reset
+            && ui
+                .button(tr(de, "Factory reset…", "Werkseinstellungen…"))
+                .clicked()
+        {
             self.reset = true;
         }
         if self.reset {
-            ui.label("Clear saved station settings, directory and call history?");
+            ui.label(tr(
+                de,
+                "Clear saved station settings, directory and call history?",
+                "Einstellungen, Verzeichnis und Rufprotokoll löschen?",
+            ));
             ui.horizontal(|ui| {
-                if ui.button("Reset station").clicked() {
+                if ui
+                    .button(tr(de, "Reset station", "Station zurücksetzen"))
+                    .clicked()
+                {
                     let locked = self.locked.clone();
                     *self = Station::new(Default::default(), locked, false);
                     self.notice = "Factory settings restored.".into();
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(tr(de, "Cancel", "Abbrechen")).clicked() {
                     self.reset = false;
                 }
             });
@@ -750,9 +851,14 @@ impl Station {
     }
 
     fn log_view(&mut self, ui: &mut Ui) {
+        let de = self.settings.german;
         ui.heading(tr(self.settings.german, "Call log", "Rufprotokoll"));
         if self.log.is_empty() {
-            ui.label("Calls made and received during this session appear here.");
+            ui.label(tr(
+                de,
+                "Calls made and received during this session appear here.",
+                "Hier erscheinen die Rufe dieser Sitzung.",
+            ));
         }
         for entry in &self.log {
             card(ui, |ui| {
