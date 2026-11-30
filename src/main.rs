@@ -8,6 +8,7 @@ mod legacy;
 mod network;
 mod protocol;
 mod radio;
+mod speech;
 mod station;
 mod tour;
 mod ui;

@@ -341,6 +341,8 @@ impl Station {
             None
         };
         let mut radio = Self::practice_radio(scenario, audio);
+        radio.settings.speech.clone_from(&self.settings.speech);
+        self.speech = Default::default();
         radio.artwork.clone_from(&self.artwork);
         self.lesson = Some(Box::new(radio));
     }
@@ -535,6 +537,7 @@ impl Station {
         if restart {
             self.silence();
             let mut radio = Self::practice_radio(scenario, self.audio.take());
+            radio.settings.speech.clone_from(&self.settings.speech);
             radio.artwork = self.artwork.take();
             *self = radio;
             return false;
@@ -544,14 +547,18 @@ impl Station {
         }
         egui::ScrollArea::vertical()
             .id_salt(self.page as u8)
-            .show(ui, |ui| match self.page {
-                Page::Radio => self.faceplate(ui, target),
-                Page::Shore => self.shore_view(ui),
-                Page::Network => self.network_view(ui),
-                Page::Directory => self.directory_view(ui),
-                Page::Settings => self.settings_view(ui),
-                Page::Position => self.position_view(ui),
-                Page::Log => self.log_view(ui),
+            .show(ui, |ui| {
+                self.speech
+                    .practice_ui(ui, &self.settings.speech, Some(tip));
+                match self.page {
+                    Page::Radio => self.faceplate(ui, target),
+                    Page::Shore => self.shore_view(ui),
+                    Page::Network => self.network_view(ui),
+                    Page::Directory => self.directory_view(ui),
+                    Page::Settings => self.settings_view(ui),
+                    Page::Position => self.position_view(ui),
+                    Page::Log => self.log_view(ui),
+                }
             });
         exit
     }

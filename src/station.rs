@@ -31,6 +31,7 @@ pub struct Settings {
     pub shore_fix: Fix,
     pub exam: bool,
     pub sounds: bool,
+    pub speech: crate::speech::SpeechSettings,
     pub contrast: bool,
     pub backlight: u8,
     pub key_beeps: bool,
@@ -62,6 +63,7 @@ impl Default for Settings {
             },
             exam: false,
             sounds: true,
+            speech: Default::default(),
             contrast: false,
             backlight: 5,
             key_beeps: true,
@@ -214,6 +216,7 @@ pub struct Station {
     pub dialing: Option<Receiver<io::Result<Connection>>>,
     last_pulse: Instant,
     pub audio: Option<Audio>,
+    pub speech: crate::speech::Speech,
     pub fullscreen: bool,
     pub smoke: bool,
     pub reset: bool,
@@ -253,6 +256,7 @@ impl Station {
             link: None,
             dialing: None,
             last_pulse: Instant::now(),
+            speech: Default::default(),
             audio: if smoke { None } else { Audio::open() },
             fullscreen: false,
             smoke,
@@ -476,6 +480,11 @@ impl Station {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
+        if self.settings.speech.enabled && (self.page == Page::Radio || self.practice.is_some()) {
+            self.speech.update();
+        } else {
+            self.speech = Default::default();
+        }
         if let Some(rx) = &self.dialing
             && let Ok(result) = rx.try_recv()
         {

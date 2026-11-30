@@ -159,6 +159,7 @@ impl Station {
     fn radio_view(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| self.tutorial_menu(ui));
         self.faceplate(ui, None);
+        self.speech.practice_ui(ui, &self.settings.speech, None);
         ui.horizontal_wrapped(|ui| {
             ui.small(if self.link.is_some() {
                 "TCP online"
@@ -589,6 +590,9 @@ impl Station {
                 ));
             }
         });
+        if self.practice.is_none() {
+            self.settings.speech.settings_ui(ui);
+        }
         if !self.reset
             && ui
                 .button(tr(de, "Factory reset…", "Werkseinstellungen…"))
