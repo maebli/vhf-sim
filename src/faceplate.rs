@@ -1,5 +1,6 @@
 use crate::radio::{self, Category, NATURES};
-use crate::station::{CallType, Page, Station};
+use crate::station::{CallType, Station};
+use crate::tour::{GOLD, Target};
 use eframe::egui::{self, Color32, Pos2, Rect, Response, Sense, TextureHandle, Ui, pos2, vec2};
 use std::time::Instant;
 
@@ -148,16 +149,32 @@ impl Panel {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum PanelMode {
+    #[default]
+    Radio,
+    Dsc,
+    Number,
+    Channel,
+    Confirm,
+    Log(usize),
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum SoftKey {
-    Accept,
+    Ack,
+    Ok,
     Silence,
     Dsc,
-    Gps,
+    Radio,
+    Call,
     Directory,
     Log,
+    Older,
+    Newer,
     Stop,
     Back,
+    Erase,
     Send,
     Nature,
     Type,
@@ -168,15 +185,20 @@ enum SoftKey {
 impl SoftKey {
     fn legends(self) -> (&'static str, &'static str) {
         match self {
-            Self::Accept => ("OK", "Accept & tune"),
-            Self::Silence => ("Mute", "Silence alarm"),
-            Self::Dsc => ("DSC", "DSC call"),
-            Self::Gps => ("GPS", "GPS position"),
-            Self::Directory => ("Dir", "Station directory"),
-            Self::Log => ("Log", "Call log"),
+            Self::Ack => ("Ack", "Acknowledge and tune"),
+            Self::Ok => ("OK", "Accept and tune"),
+            Self::Silence => ("Stop", "Silence alarm"),
+            Self::Dsc => ("DSC", "DSC mode"),
+            Self::Radio => ("Rad", "Radio mode"),
+            Self::Call => ("Call", "Compose DSC call"),
+            Self::Directory => ("Dir", "Next directory entry"),
+            Self::Log => ("Log", "Received DSC calls"),
+            Self::Older => ("Back", "Older call"),
+            Self::Newer => ("Next", "Newer call"),
             Self::Stop => ("Stop", "Cancel pending call"),
-            Self::Back => ("Back", "Close call"),
-            Self::Send => ("Send", "Transmit call"),
+            Self::Back => ("Back", "Close distress cover"),
+            Self::Erase => ("<", "Erase last digit"),
+            Self::Send => ("Send", "Review call before sending"),
             Self::Nature => ("Nature", "Select distress designation"),
             Self::Type => ("Type", "Select call type"),
             Self::Channel => ("Chan", "Select working channel"),
@@ -188,44 +210,111 @@ impl SoftKey {
 impl Station {
     fn soft_keys(&self) -> [SoftKey; 4] {
         use SoftKey::*;
-        if !self.inbox.is_empty() {
-            [Accept, Silence, Unused, Unused]
-        } else if let Some(form) = &self.compose {
+        if let Some(call) = self.inbox.front() {
+            return [
+                if call.expects_ack() && call.category == Category::Routine {
+                    Ack
+                } else {
+                    Ok
+                },
+                Silence,
+                Unused,
+                Unused,
+            ];
+        }
+        if let Some(form) = &self.compose {
             if form.kind == CallType::Distress {
-                [Back, Nature, Unused, Unused]
-            } else {
-                [
-                    Send,
-                    Type,
-                    if form.kind == CallType::Urgency {
-                        Unused
-                    } else {
-                        Channel
-                    },
-                    Back,
-                ]
+                return [Back, Nature, Unused, Unused];
             }
-        } else if self.waiting.is_some() {
-            [Stop, Unused, Unused, Log]
-        } else {
-            [Dsc, Gps, Directory, Log]
+            match self.panel_mode {
+                PanelMode::Confirm => return [Unused; 4],
+                PanelMode::Number => return [Unused, Erase, Unused, Unused],
+                PanelMode::Channel => return [Unused, Unused, Unused, Channel],
+                _ => {}
+            }
+            let individual = form.kind == CallType::Individual;
+            let directory =
+                individual && self.settings.directory.values().any(|id| !radio::group(id));
+            let channel =
+                form.kind != CallType::Urgency && !(individual && form.target.starts_with("00"));
+            return [
+                Type,
+                if directory { Directory } else { Unused },
+                if channel { Channel } else { Unused },
+                if individual && !radio::identity(&form.target) {
+                    Unused
+                } else {
+                    Send
+                },
+            ];
+        }
+        if self.waiting.is_some() {
+            return [Unused, Unused, Unused, Stop];
+        }
+        match self.panel_mode {
+            PanelMode::Dsc => [
+                Radio,
+                Call,
+                if !self.received_log.is_empty() {
+                    Log
+                } else {
+                    Unused
+                },
+                Unused,
+            ],
+            PanelMode::Log(i) => [
+                Dsc,
+                if i + 1 < self.received_log.len() {
+                    Older
+                } else {
+                    Unused
+                },
+                if i > 0 { Newer } else { Unused },
+                Unused,
+            ],
+            _ => [Dsc, Unused, Unused, Unused],
         }
     }
 
     pub(crate) fn soft_key(&mut self, row: usize) {
         match self.soft_keys()[row] {
-            SoftKey::Accept => self.accept(),
+            SoftKey::Ack | SoftKey::Ok => self.accept(),
             SoftKey::Silence => self.silence(),
-            SoftKey::Dsc => self.open_call(CallType::Individual),
-            SoftKey::Gps => self.page = Page::Position,
-            SoftKey::Directory => self.page = Page::Directory,
-            SoftKey::Log => self.page = Page::Log,
-            SoftKey::Stop => self.waiting = None,
-            SoftKey::Back => {
-                self.compose = None;
-                self.hold = None;
+            SoftKey::Dsc => self.panel_mode = PanelMode::Dsc,
+            SoftKey::Radio => self.panel_mode = PanelMode::Radio,
+            SoftKey::Call => self.open_call(CallType::Individual),
+            SoftKey::Directory => {
+                if let Some(form) = &mut self.compose {
+                    let mut entries = self
+                        .settings
+                        .directory
+                        .values()
+                        .filter(|id| !radio::group(id));
+                    let first = entries.clone().next();
+                    entries.find(|id| **id == form.target);
+                    if let Some(id) = entries.next().or(first) {
+                        form.target.clone_from(id);
+                    }
+                }
             }
-            SoftKey::Send => self.send_composed(),
+            SoftKey::Log => self.panel_mode = PanelMode::Log(0),
+            SoftKey::Older | SoftKey::Newer => {
+                if let PanelMode::Log(i) = self.panel_mode {
+                    self.panel_mode =
+                        PanelMode::Log(if row == 1 { i + 1 } else { i.saturating_sub(1) });
+                }
+            }
+            SoftKey::Stop => {
+                self.waiting = None;
+                self.panel_mode = PanelMode::Radio;
+            }
+            SoftKey::Back => self.panel_key('C'),
+            SoftKey::Erase => {
+                if let Some(form) = &mut self.compose {
+                    form.target.pop();
+                }
+            }
+            SoftKey::Send => self.panel_mode = PanelMode::Confirm,
             SoftKey::Nature => {
                 if let Some(form) = &mut self.compose {
                     form.nature = (form.nature + 1) % NATURES.len();
@@ -234,22 +323,42 @@ impl Station {
             SoftKey::Type => {
                 if let Some(form) = &mut self.compose {
                     form.kind = match form.kind {
-                        CallType::Individual => CallType::Group,
-                        CallType::Group => CallType::Safety,
+                        CallType::Individual => CallType::Safety,
                         CallType::Safety => CallType::Urgency,
+                        CallType::Urgency if radio::group(&self.settings.group) => CallType::Group,
                         _ => CallType::Individual,
+                    };
+                    form.channel =
+                        if form.kind == CallType::Safety || form.kind == CallType::Urgency {
+                            16
+                        } else {
+                            6
+                        };
+                    form.target = if form.kind == CallType::Group {
+                        self.settings.group.clone()
+                    } else {
+                        self.settings
+                            .directory
+                            .values()
+                            .find(|id| !radio::group(id))
+                            .cloned()
+                            .unwrap_or_default()
                     };
                 }
             }
             SoftKey::Channel => {
-                if let Some(form) = &mut self.compose
-                    && form.kind != CallType::Urgency
-                {
-                    let i = radio::INTERSHIP
-                        .iter()
-                        .position(|n| *n == form.channel)
-                        .unwrap_or(0);
-                    form.channel = radio::INTERSHIP[(i + 1) % radio::INTERSHIP.len()];
+                if self.panel_mode == PanelMode::Channel {
+                    if let Some(form) = &mut self.compose {
+                        let i = radio::INTERSHIP
+                            .iter()
+                            .position(|n| *n == form.channel)
+                            .unwrap_or(0);
+                        form.channel = radio::INTERSHIP[(i + 1) % radio::INTERSHIP.len()];
+                        self.digits.clear();
+                    }
+                } else {
+                    self.digits.clear();
+                    self.panel_mode = PanelMode::Channel;
                 }
             }
             SoftKey::Unused => (),
@@ -277,7 +386,13 @@ impl Station {
         );
         let write = |x, y, text: &str| panel.lcd_text(ui, glyphs, x, y, text, false);
         for (i, key) in self.soft_keys().into_iter().enumerate() {
-            let label = key.legends().0;
+            let channel;
+            let label = if key == SoftKey::Channel && self.panel_mode != PanelMode::Channel {
+                channel = format!("Ch{:02}", self.compose.as_ref().unwrap().channel);
+                &channel
+            } else {
+                key.legends().0
+            };
             write(
                 99.0 - label.len() as f32 * 6.0,
                 12.0 + i as f32 * 11.0,
@@ -306,35 +421,74 @@ impl Station {
                     .map_or(5, |t| 5u64.saturating_sub(t.elapsed().as_secs()));
                 write(1.0, 40.0, &format!("Hold {seconds}s"));
             } else {
+                if self.panel_mode == PanelMode::Channel {
+                    write(1.0, 1.0, "Reply on channel");
+                    write(
+                        1.0,
+                        22.0,
+                        &if self.digits.is_empty() {
+                            format!("{:02}", form.channel)
+                        } else {
+                            self.digits.clone()
+                        },
+                    );
+                    return;
+                }
                 let label = match form.kind {
-                    CallType::Individual => "Individual",
-                    CallType::Group => "Group",
+                    CallType::Individual => "Routine to",
+                    CallType::Group => "Group call",
                     CallType::Safety => "Safety",
                     _ => "Urgency",
                 };
                 write(1.0, 1.0, label);
-                write(
-                    1.0,
-                    22.0,
-                    if matches!(form.kind, CallType::Safety | CallType::Urgency) {
-                        "All ships"
-                    } else {
-                        &form.target
-                    },
-                );
-                write(
-                    1.0,
-                    40.0,
-                    &format!(
-                        "CH {:02}",
-                        if form.kind == CallType::Urgency {
-                            16
-                        } else {
-                            form.channel
-                        }
-                    ),
-                );
+                let id = &form.target;
+                let name = self
+                    .settings
+                    .directory
+                    .iter()
+                    .find(|(_, number)| *number == id)
+                    .map(|(name, _)| name.as_str());
+                let recipient = match form.kind {
+                    CallType::Individual if self.panel_mode != PanelMode::Number => {
+                        name.unwrap_or(id)
+                    }
+                    CallType::Individual | CallType::Group => id,
+                    _ => "All ships",
+                };
+                let line: String = recipient
+                    .chars()
+                    .take(10)
+                    .map(|c| if c.is_ascii() { c } else { '?' })
+                    .collect();
+                write(1.0, 22.0, &line);
+                if self.panel_mode == PanelMode::Confirm {
+                    write(1.0, 40.0, "Press E to send");
+                } else if self.panel_mode == PanelMode::Number {
+                    write(1.0, 40.0, "E to enter");
+                }
             }
+        } else if self.waiting.is_some() {
+            write(1.0, 1.0, "Waiting for");
+            write(1.0, 17.0, "acknowledge");
+        } else if let PanelMode::Log(i) = self.panel_mode {
+            if let Some(call) = self.received_log.get(i) {
+                write(
+                    1.0,
+                    1.0,
+                    &call.category.label().chars().take(12).collect::<String>(),
+                );
+                write(1.0, 23.0, &call.sender);
+                write(1.0, 40.0, &format!("CH {:02}", call.channel));
+            }
+        } else if self.panel_mode == PanelMode::Dsc {
+            let fix = self.fix();
+            if let (Some(lat), Some(lon)) = (fix.latitude, fix.longitude) {
+                write(1.0, 1.0, &crate::gps::coordinate(lat, true));
+                write(1.0, 17.0, &crate::gps::coordinate(lon, false));
+            } else {
+                write(1.0, 1.0, "No position");
+            }
+            write(1.0, 40.0, &format!("{:02} Rx", self.channel));
         } else {
             let watch16 = self
                 .dual
@@ -359,15 +513,11 @@ impl Station {
             if self.dual.is_some() {
                 write(47.0, 34.0, "D/W");
             }
-            write(
-                47.0,
-                45.0,
-                if self.waiting.is_some() { "ACK?" } else { "Rx" },
-            );
+            write(47.0, 45.0, "Rx");
         }
     }
 
-    pub(crate) fn faceplate(&mut self, ui: &mut Ui) {
+    pub(crate) fn faceplate(&mut self, ui: &mut Ui, hint: Option<Target>) {
         let art = self
             .artwork
             .get_or_insert_with(|| Artwork::load(ui.ctx()))
@@ -381,6 +531,23 @@ impl Station {
         ui.painter()
             .image(art.face.id(), rect, FULL_IMAGE, Color32::WHITE);
         self.screen(ui, &panel, &art.glyphs);
+        let target = hint.map(|key| match key {
+            Target::Soft(row) => (831.0, [83.0, 244.0, 402.0, 559.0][row], 58.0),
+            Target::Enter => (1238.0, 646.0, 58.0),
+            Target::Cancel => (966.0, 646.0, 58.0),
+            Target::Power => (1434.0, 129.0, 102.0),
+        });
+        if let Some((x, y, radius)) = target {
+            let center = panel.point(x, y);
+            let radius = radius * panel.scale;
+            if !ui.clip_rect().contains(center) {
+                ui.scroll_to_rect(
+                    Rect::from_center_size(center, vec2(radius, radius) * 2.0),
+                    None,
+                );
+            }
+            ui.painter().circle_stroke(center, radius, (3.0, GOLD));
+        }
         let old_volume = if self.powered {
             self.settings.volume
         } else {
@@ -503,22 +670,56 @@ impl Station {
 
     pub(crate) fn panel_key(&mut self, key: char) {
         if key == 'C' {
+            self.panel_mode =
+                if self.compose.is_some() || matches!(self.panel_mode, PanelMode::Log(_)) {
+                    PanelMode::Dsc
+                } else {
+                    PanelMode::Radio
+                };
             self.compose = None;
             self.hold = None;
+            self.waiting = None;
             self.digits.clear();
             self.dual = None;
             return;
         }
         if let Some(form) = &mut self.compose {
-            if key == 'E' && form.kind != CallType::Distress {
-                self.send_composed();
-            } else if key.is_ascii_digit()
-                && matches!(form.kind, CallType::Individual | CallType::Group)
-            {
-                if form.target.len() >= 9 {
-                    form.target.clear();
+            if form.kind == CallType::Distress {
+                return;
+            }
+            match (self.panel_mode, key) {
+                (PanelMode::Confirm, 'E') => self.send_composed(),
+                (PanelMode::Confirm, _) => (),
+                (PanelMode::Channel, 'E') => {
+                    if self.digits.is_empty()
+                        || self
+                            .digits
+                            .parse::<u16>()
+                            .is_ok_and(|n| radio::INTERSHIP.contains(&n))
+                    {
+                        if let Ok(channel) = self.digits.parse() {
+                            form.channel = channel;
+                        }
+                        self.digits.clear();
+                        self.panel_mode = PanelMode::Dsc;
+                    }
                 }
-                form.target.push(key);
+                (PanelMode::Channel, n) if n.is_ascii_digit() => self.digit(n),
+                (PanelMode::Number, 'E')
+                    if radio::identity(&form.target) && !radio::group(&form.target) =>
+                {
+                    self.panel_mode = PanelMode::Dsc
+                }
+                (_, n) if n.is_ascii_digit() && form.kind == CallType::Individual => {
+                    if self.panel_mode != PanelMode::Number {
+                        form.target.clear();
+                        self.panel_mode = PanelMode::Number;
+                    }
+                    if form.target.len() < 9 {
+                        form.target.push(n);
+                    }
+                }
+                _ => (),
             }
         } else if key == 'E' {
             self.enter();

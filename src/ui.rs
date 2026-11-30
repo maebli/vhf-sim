@@ -157,7 +157,17 @@ impl Station {
     }
 
     fn radio_view(&mut self, ui: &mut Ui) {
-        self.faceplate(ui);
+        if ui
+            .button(tr(
+                self.settings.german,
+                "Guide me through a call",
+                "Geführter Ruf (Englisch)",
+            ))
+            .clicked()
+        {
+            self.start_lesson();
+        }
+        self.faceplate(ui, None);
         ui.horizontal_wrapped(|ui| {
             ui.small(if self.link.is_some() {
                 "TCP online"
@@ -177,9 +187,7 @@ impl Station {
         if let Some(call) = self.inbox.front() {
             card(ui, |ui| call_details(ui, call));
         }
-        if self.compose.is_some() {
-            self.dsc(ui);
-        }
+
         if self.ship().is_empty()
             && ui
                 .button("Set station MMSI to enable DSC transmission")
@@ -191,31 +199,20 @@ impl Station {
 
     pub(crate) fn open_call(&mut self, kind: CallType) {
         self.dual = None;
+        self.panel_mode = crate::faceplate::PanelMode::Dsc;
         self.compose = Some(Composer {
             kind,
-            target: self.settings.shore.clone(),
+            target: self
+                .settings
+                .directory
+                .values()
+                .find(|id| !radio::group(id))
+                .cloned()
+                .unwrap_or_default(),
             ..Default::default()
         });
         self.hold = None;
         self.key();
-    }
-
-    fn dsc(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            ui.strong("Digital selective calling");
-            let composer = self.compose.as_mut().expect("open composer");
-            form(ui, composer, false, &self.settings.directory);
-            let distress = composer.kind == CallType::Distress;
-            if distress {
-                ui.label("Hold the red DIST button on the radio for five seconds.");
-            } else if ui.button("Transmit call").clicked() {
-                self.send_composed();
-            }
-            if ui.button("Close").clicked() {
-                self.compose = None;
-                self.hold = None;
-            }
-        });
     }
 
     pub(crate) fn send_composed(&mut self) {
@@ -223,7 +220,12 @@ impl Station {
             return;
         };
         match form.call(self.ship(), &self.settings.group, self.fix()) {
-            Ok(call) => self.transmit(call),
+            Ok(mut call) => {
+                if form.kind == CallType::Individual && form.target.starts_with("00") {
+                    call.channel = self.channel;
+                }
+                self.transmit(call);
+            }
             Err(err) => self.notice = err.into(),
         }
     }
@@ -429,25 +431,7 @@ impl Station {
             card(ui, |ui| {
                 call_details(ui, &call);
                 if call.expects_ack() && ui.button(tr(de, "Acknowledge", "Bestätigen")).clicked() {
-                    if radio::identity(&self.settings.shore) && !radio::group(&self.settings.shore)
-                    {
-                        let channel = if call.category == Category::Routine
-                            && self.settings.shore.starts_with("00")
-                        {
-                            24
-                        } else {
-                            call.channel
-                        };
-                        self.send_shore(call.acknowledgement(
-                            &self.settings.shore,
-                            &self.settings.shore_group,
-                            self.shore_fix(),
-                            channel,
-                        ));
-                        self.shore_inbox = None;
-                    } else {
-                        self.notice = "Set a valid shore MMSI.".into();
-                    }
+                    self.acknowledge_shore();
                 }
                 if ui.button(tr(de, "Dismiss", "Schließen")).clicked() {
                     self.shore_inbox = None;
@@ -763,6 +747,18 @@ impl eframe::App for Station {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.tick(&ctx);
+        self.guide.show(&ctx);
+        if let Some(lesson) = &mut self.lesson {
+            lesson.tick(&ctx);
+            lesson.keyboard(&ctx);
+            if egui::CentralPanel::default()
+                .show(ui, |ui| lesson.lesson_view(ui))
+                .inner
+            {
+                self.lesson = None;
+            }
+            return;
+        }
         self.keyboard(&ctx);
         let de = self.settings.german;
         egui::CentralPanel::default()
@@ -790,6 +786,26 @@ impl eframe::App for Station {
                     ui.menu_button(tr(de, "Communication", "Kommunikation"), |ui| {
                         self.page_item(ui, Page::Shore, tr(de, "Shore station", "Küstenfunk"));
                         self.page_item(ui, Page::Network, tr(de, "Network", "Netzwerk"));
+                    });
+                    ui.menu_button(tr(de, "Help", "Hilfe"), |ui| {
+                        if ui
+                            .button(tr(
+                                de,
+                                "Guide me through a call",
+                                "Geführter Ruf (Englisch)",
+                            ))
+                            .clicked()
+                        {
+                            self.start_lesson();
+                            ui.close();
+                        }
+                        if ui
+                            .button(tr(de, "User guide", "Benutzerhandbuch (Englisch)"))
+                            .clicked()
+                        {
+                            self.guide.open(&ctx);
+                            ui.close();
+                        }
                     });
                     if self.page != Page::Radio
                         && ui

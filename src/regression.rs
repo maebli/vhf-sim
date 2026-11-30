@@ -227,7 +227,7 @@ fn faceplate_controls_follow_the_artwork_at_two_sizes() {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| radio.faceplate(ui))
+            ctx.run_ui(input, |ui| radio.faceplate(ui, None))
                 .drop_without_applying_deltas();
         };
         let press = |radio: &mut Station, x, y, pressed| {
@@ -246,9 +246,12 @@ fn faceplate_controls_follow_the_artwork_at_two_sizes() {
             );
         };
         let click = |radio: &mut Station, x, y| {
+            frame(radio, Vec::new());
             press(radio, x, y, true);
             press(radio, x, y, false);
         };
+        radio.start_lesson();
+        let mut practice = radio.lesson.take().unwrap();
         frame(&mut radio, Vec::new());
         click(&mut radio, 966.0, 487.0);
         click(&mut radio, 1103.0, 169.0);
@@ -268,6 +271,8 @@ fn faceplate_controls_follow_the_artwork_at_two_sizes() {
         click(&mut radio, 1490.0, 626.0);
         assert!((radio.settings.squelch - 0.7).abs() < 0.001);
         click(&mut radio, 831.0, 83.0);
+        assert!(radio.compose.is_none());
+        click(&mut radio, 831.0, 244.0);
         assert!(
             radio
                 .compose
@@ -290,5 +295,32 @@ fn faceplate_controls_follow_the_artwork_at_two_sizes() {
         assert!(radio.hold.is_none() && radio.waiting.is_none() && radio.log.is_empty());
         click(&mut radio, 1590.0, 380.0);
         assert!(radio.compose.is_none());
+
+        frame(&mut practice, Vec::new());
+        for (row, y) in [(0, 83.0), (1, 244.0), (1, 244.0), (3, 559.0)] {
+            assert_eq!(
+                practice.lesson_tip().0,
+                Some(crate::tour::Target::Soft(row))
+            );
+            click(&mut practice, 831.0, y);
+            assert!(practice.log.is_empty());
+        }
+        assert_eq!(practice.lesson_tip().0, Some(crate::tour::Target::Enter));
+        click(&mut practice, 1238.0, 646.0);
+        let (sent, at) = practice.waiting.as_mut().unwrap();
+        assert_eq!(sent.destination, Destination::Station(COAST.into()));
+        assert_eq!(sent.channel, 16);
+        *at -= Duration::from_secs(3);
+        ctx.run_ui(Default::default(), |ui| {
+            practice.lesson_view(ui);
+        })
+        .drop_without_applying_deltas();
+        assert_eq!(practice.channel, 24);
+        assert!(practice.waiting.is_none());
+        assert_eq!(
+            practice.log.iter().map(|e| e.route).collect::<Vec<_>>(),
+            ["RX", "Shore TX", "TX"]
+        );
+        assert!(radio.log.is_empty());
     }
 }

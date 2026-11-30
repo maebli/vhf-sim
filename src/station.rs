@@ -182,6 +182,9 @@ pub struct Entry {
 }
 
 pub struct Station {
+    pub panel_mode: crate::faceplate::PanelMode,
+    pub lesson: Option<Box<Station>>,
+    pub guide: crate::guide::Guide,
     pub artwork: Option<crate::faceplate::Artwork>,
     pub settings: Settings,
     pub locked: Option<String>,
@@ -196,6 +199,7 @@ pub struct Station {
     pub shore_form: Composer,
     pub shore_inbox: Option<Call>,
     pub inbox: VecDeque<Call>,
+    pub received_log: VecDeque<Call>,
     pub waiting: Option<(Call, Instant)>,
     pub log: VecDeque<Entry>,
     pub hold: Option<Instant>,
@@ -217,6 +221,9 @@ pub struct Station {
 impl Station {
     pub fn new(settings: Settings, locked: Option<String>, smoke: bool) -> Self {
         Self {
+            panel_mode: Default::default(),
+            lesson: None,
+            guide: Default::default(),
             settings,
             locked,
             page: Page::Radio,
@@ -231,6 +238,7 @@ impl Station {
             shore_form: Composer::default(),
             shore_inbox: None,
             inbox: VecDeque::new(),
+            received_log: VecDeque::new(),
             waiting: None,
             log: VecDeque::new(),
             hold: None,
@@ -293,6 +301,7 @@ impl Station {
     }
 
     pub fn power(&mut self) {
+        self.panel_mode = Default::default();
         self.powered = !self.powered;
         self.tune(16);
         self.compose = None;
@@ -363,6 +372,8 @@ impl Station {
             }
             return;
         }
+        self.received_log.push_front(call.clone());
+        self.received_log.truncate(16);
         if self.inbox.len() < 32 {
             if self.inbox.is_empty()
                 && self.settings.sounds
@@ -395,10 +406,38 @@ impl Station {
         } else {
             self.tune(call.channel);
         }
+        self.panel_mode = Default::default();
         self.record("TX", call.clone());
         self.relay(call);
         self.compose = None;
         self.hold = None;
+    }
+
+    pub fn acknowledge_shore(&mut self) {
+        let Some(call) = &self.shore_inbox else {
+            return;
+        };
+        if !call.expects_ack() {
+            return;
+        }
+        if !radio::identity(&self.settings.shore) || radio::group(&self.settings.shore) {
+            self.notice = "Set a valid shore MMSI.".into();
+            return;
+        }
+        let channel = if call.category == Category::Routine && self.settings.shore.starts_with("00")
+        {
+            24
+        } else {
+            call.channel
+        };
+        let reply = call.acknowledgement(
+            &self.settings.shore,
+            &self.settings.shore_group,
+            self.shore_fix(),
+            channel,
+        );
+        self.send_shore(reply);
+        self.shore_inbox = None;
     }
 
     pub fn send_shore(&mut self, call: Call) {
@@ -489,7 +528,9 @@ impl Station {
             self.record("Repeat TX", repeat.clone());
             self.relay(repeat);
         }
-        if self.entered.elapsed() >= Duration::from_secs(3) {
+        if self.panel_mode != crate::faceplate::PanelMode::Channel
+            && self.entered.elapsed() >= Duration::from_secs(3)
+        {
             self.digits.clear();
         }
         if let Some(audio) = &self.audio {

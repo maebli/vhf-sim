@@ -2,9 +2,15 @@
 
 VHF-Sim is a desktop simulator for practicing maritime VHF and digital selective calling (DSC). This Rust and egui fork continues [Mario Konrad’s Simrad RD68 simulator](https://github.com/mariokonrad/vhf-sim). Calls travel between simulated stations on the computer or over TCP.
 
+**New to the radio?** Click **Guide me through a call** above the radio. Follow the gold ring on the RD68 buttons to call Harbour. The simulated coast station replies and assigns channel 24. Allow about two minutes. For more exercises, open **Help → User guide**. [Read the illustrated guide](doc/user-guide.md)
+
 ![Radio console with channel 16 selected, a channel keypad and DSC controls](doc/vhf-sim.png)
 
 ## Run
+
+Download the Windows executable or extract the macOS or Linux archive and launch **vhf-sim**. [Desktop downloads](https://github.com/maebli/vhf-sim/releases/latest)
+
+### Build from source
 
 Install Rust 1.95 or later with Cargo. On Windows, use the MSVC toolchain and Visual Studio C++ Build Tools. On macOS, install the Xcode Command Line Tools. On Ubuntu, install the native build dependencies first.
 
@@ -22,18 +28,11 @@ To lock the vessel MMSI for one session, run `cargo run --release --locked -- --
 
 ## Practice a call
 
-1. Open **Settings** and enter a nine-digit vessel MMSI. Use **GPS** to select a simulated fix, enter a manual position or practice signal loss.
-2. Open **Radio** and select **DSC call**. The routine call starts with the local shore station as its destination. Choose a working channel and select **Transmit call**.
-3. Open **Shore station** and select **Acknowledge**. Return to **Radio** to see the assigned channel. **Call log** records both messages.
-4. To practice receiving, select **Send from shore**. On the radio, select **Accept & tune** to handle the incoming call.
-
-The radio supports individual, group, safety, urgency and distress calls. Open the distress cover, select the nature of distress and hold the send button for five seconds. Exam mode suppresses repeat distress alerts. The directory stores station names and MMSIs. Settings and directory entries persist between sessions.
-
-Use the number keys to enter a channel, Enter to tune, Escape to cancel and F11 for full screen. From the radio console, F1 opens DSC, F2 opens GPS, F3 opens the directory and F4 opens the log.
+Start the interactive tutorial from the radio or the Help menu. [First call instructions](doc/user-guide.md#make-your-first-call)
 
 ## Connect two simulators
 
-Start two instances with different MMSIs. On one instance, open **Network** and select **Start hub**. On both instances, select **Connect**. The default address is `127.0.0.1:9540`. For a LAN exercise, bind the hub to its LAN IP and port and enter that address on each vessel. A connected vessel sends its calls through the hub. The hub uses the original simulator’s 89-byte TCP message format.
+The hub uses the original simulator’s 89-byte TCP message format. [Two-station setup](doc/user-guide.md#practice-with-a-second-vessel)
 
 ## License
 

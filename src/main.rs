@@ -3,11 +3,13 @@
 mod audio;
 mod faceplate;
 mod gps;
+mod guide;
 mod legacy;
 mod network;
 mod protocol;
 mod radio;
 mod station;
+mod tour;
 mod ui;
 
 use eframe::egui;
