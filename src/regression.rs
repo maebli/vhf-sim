@@ -212,3 +212,83 @@ fn first_run_reads_the_original_qt_station_profile() {
     assert_eq!(settings.remote, "localhost:9540");
     assert_eq!(settings.manual.longitude, Some(-1.3));
 }
+
+#[test]
+fn faceplate_controls_follow_the_artwork_at_two_sizes() {
+    for width in [510.0, 1536.0] {
+        let mut radio = station();
+        let ctx = egui::Context::default();
+        let frame = |radio: &mut Station, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, width * 0.5),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| radio.faceplate(ui))
+                .drop_without_applying_deltas();
+        };
+        let press = |radio: &mut Station, x, y, pressed| {
+            let pos = egui::pos2(x * width / 2043.0, y * width / 2043.0);
+            frame(
+                radio,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        };
+        let click = |radio: &mut Station, x, y| {
+            press(radio, x, y, true);
+            press(radio, x, y, false);
+        };
+        frame(&mut radio, Vec::new());
+        click(&mut radio, 966.0, 487.0);
+        click(&mut radio, 1103.0, 169.0);
+        click(&mut radio, 1238.0, 646.0);
+        assert_eq!(radio.channel, 72);
+        click(&mut radio, 535.0, 646.0);
+        assert_eq!(radio.watts, 1);
+        click(&mut radio, 604.0, 522.0);
+        assert!(radio.dual.is_some());
+        click(&mut radio, 414.0, 522.0);
+        assert_eq!((radio.channel, radio.watts), (16, 25));
+        assert!(radio.dual.is_none());
+        click(&mut radio, 724.0, 646.0);
+        assert_eq!(radio.settings.backlight, 0);
+        click(&mut radio, 1490.0, 129.0);
+        assert!((radio.settings.volume - 0.6).abs() < 0.001);
+        click(&mut radio, 1490.0, 626.0);
+        assert!((radio.settings.squelch - 0.7).abs() < 0.001);
+        click(&mut radio, 831.0, 83.0);
+        assert!(
+            radio
+                .compose
+                .as_ref()
+                .is_some_and(|form| form.kind == CallType::Individual)
+        );
+        click(&mut radio, 966.0, 646.0);
+        assert!(radio.compose.is_none());
+        click(&mut radio, 1410.0, 380.0);
+        assert!(
+            radio
+                .compose
+                .as_ref()
+                .is_some_and(|form| form.kind == CallType::Distress)
+        );
+        frame(&mut radio, Vec::new());
+        press(&mut radio, 1397.0, 380.0, true);
+        assert!(radio.hold.is_some());
+        press(&mut radio, 1397.0, 380.0, false);
+        assert!(radio.hold.is_none() && radio.waiting.is_none() && radio.log.is_empty());
+        click(&mut radio, 1590.0, 380.0);
+        assert!(radio.compose.is_none());
+    }
+}

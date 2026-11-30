@@ -182,6 +182,7 @@ pub struct Entry {
 }
 
 pub struct Station {
+    pub artwork: Option<crate::faceplate::Artwork>,
     pub settings: Settings,
     pub locked: Option<String>,
     pub page: Page,
@@ -219,6 +220,7 @@ impl Station {
             settings,
             locked,
             page: Page::Radio,
+            artwork: None,
             powered: true,
             channel: 16,
             watts: 25,

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod audio;
+mod faceplate;
 mod gps;
 mod legacy;
 mod network;
@@ -40,8 +41,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1020.0, 760.0])
-        .with_min_inner_size([510.0, 480.0]);
+        .with_inner_size([1020.0, 500.0])
+        .with_min_inner_size([510.0, 320.0]);
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../data/icon.png")) {
         viewport = viewport.with_icon(icon);
     }

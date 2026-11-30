@@ -2,11 +2,9 @@ use crate::gps::{self, Fix};
 use crate::network::{Connection, Hub};
 use crate::radio::{self, Call, Category, NATURES};
 use crate::station::{CallType, Composer, Page, PositionMode, Station};
-use eframe::egui::{self, Color32, RichText, Ui};
-use std::time::Instant;
+use eframe::egui::{self, Color32, Ui};
 
 const MINT: Color32 = Color32::from_rgb(143, 227, 197);
-const INK: Color32 = Color32::from_rgb(14, 35, 37);
 const PANEL: Color32 = Color32::from_rgb(28, 44, 53);
 
 pub fn style(ctx: &egui::Context) {
@@ -151,233 +149,37 @@ fn form(
 }
 
 impl Station {
+    fn page_item(&mut self, ui: &mut Ui, page: Page, name: &str) {
+        if ui.selectable_label(self.page == page, name).clicked() {
+            self.page = page;
+            ui.close();
+        }
+    }
+
     fn radio_view(&mut self, ui: &mut Ui) {
-        let de = self.settings.german;
+        self.faceplate(ui);
         ui.horizontal_wrapped(|ui| {
-            ui.heading(tr(de, "Radio console", "Funkgerät"));
-            if ui
-                .button(if self.powered {
-                    tr(de, "Power off", "Ausschalten")
-                } else {
-                    tr(de, "Power on", "Einschalten")
-                })
-                .clicked()
-            {
-                self.power();
-            }
-            if self.settings.exam {
-                ui.colored_label(MINT, tr(de, "Exam mode", "Prüfungsmodus"));
-            }
-        });
-        let display_channel = if self
-            .dual
-            .is_some_and(|t| t.elapsed().as_millis() % 1150 < 150)
-        {
-            16
-        } else {
-            self.channel
-        };
-        let screen = if !self.powered {
-            Color32::from_gray(62)
-        } else if self.settings.contrast {
-            Color32::WHITE
-        } else {
-            MINT.gamma_multiply(0.55 + 0.09 * f32::from(self.settings.backlight.min(5)))
-        };
-        egui::Frame::new()
-            .fill(screen)
-            .corner_radius(10)
-            .inner_margin(20)
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.colored_label(
-                    INK,
-                    if self.powered {
-                        "SIMRAD RD68   /   INT"
-                    } else {
-                        "SIMRAD RD68"
-                    },
-                );
-                let digits = if !self.powered {
-                    "—".into()
-                } else if self.digits.is_empty() {
-                    format!("{display_channel:02}")
-                } else {
-                    self.digits.clone()
-                };
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(digits)
-                            .monospace()
-                            .strong()
-                            .size(72.0)
-                            .color(INK),
-                    );
-                    if self.powered {
-                        ui.vertical(|ui| {
-                            let watts = if self.dual.is_some() && display_channel == 16 {
-                                25
-                            } else {
-                                self.watts
-                            };
-                            ui.label(
-                                RichText::new(format!("CH    /    {watts} W"))
-                                    .color(INK)
-                                    .strong(),
-                            );
-                            ui.label(
-                                RichText::new(if self.dual.is_some() {
-                                    "DUAL WATCH"
-                                } else if self.waiting.is_some() {
-                                    "AWAITING ACK"
-                                } else {
-                                    "STANDBY"
-                                })
-                                .color(INK)
-                                .monospace(),
-                            );
-                        });
-                    }
-                });
-                if self.powered {
-                    let fix = self.fix();
-                    ui.label(
-                        RichText::new(format!(
-                            "{}     {} UTC",
-                            fix_line(&fix),
-                            fix.utc.as_deref().unwrap_or("—")
-                        ))
-                        .color(INK)
-                        .monospace(),
-                    );
-                }
-            });
-        ui.add_enabled_ui(self.powered, |ui| {
-            if let Some(call) = self.inbox.front().cloned() {
-                card(ui, |ui| {
-                    ui.heading(tr(de, "Incoming call", "Eingehender Ruf"));
-                    call_details(ui, &call);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .button(tr(de, "Accept & tune", "Annehmen und abstimmen"))
-                            .clicked()
-                        {
-                            self.accept();
-                        }
-                        if ui.button(tr(de, "Silence", "Stummschalten")).clicked() {
-                            self.silence();
-                        }
-                    });
-                });
-            }
-            if let Some((call, _)) = &self.waiting {
-                ui.label(format!(
-                    "Awaiting {} acknowledgement · {}",
-                    call.category.label(),
-                    call.destination.label()
-                ));
-                if ui.button("Cancel pending call").clicked() {
-                    self.waiting = None;
-                }
-            }
-            if self.compose.is_some() {
-                self.dsc(ui);
+            ui.small(if self.link.is_some() {
+                "TCP online"
             } else {
-                ui.columns_const(|[left, right]| {
-                    card(left, |ui| {
-                        ui.strong(tr(de, "Channel", "Kanal"));
-                        egui::Grid::new("keypad")
-                            .spacing([5.0, 5.0])
-                            .show(ui, |ui| {
-                                for key in
-                                    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "E"]
-                                {
-                                    if ui
-                                        .add_sized(
-                                            [40.0, 32.0],
-                                            egui::Button::new(RichText::new(key).monospace()),
-                                        )
-                                        .clicked()
-                                    {
-                                        match key {
-                                            "C" => self.digits.clear(),
-                                            "E" => self.enter(),
-                                            n => self.digit(n.as_bytes()[0] as char),
-                                        }
-                                    }
-                                    if matches!(key, "3" | "6" | "9" | "E") {
-                                        ui.end_row();
-                                    }
-                                }
-                            });
-                    });
-                    card(right, |ui| {
-                        ui.strong(tr(de, "Radio controls", "Bedienung"));
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("CH 16").clicked() {
-                                self.key();
-                                self.tune(16);
-                            }
-                            if ui
-                                .add_enabled(
-                                    !radio::low_power(self.channel),
-                                    egui::Button::new(format!("{} W", self.watts)),
-                                )
-                                .clicked()
-                            {
-                                self.key();
-                                self.watts = if self.watts == 1 { 25 } else { 1 };
-                            }
-                            if ui
-                                .add_enabled(
-                                    self.channel != 16,
-                                    egui::Button::new("Dual watch").selected(self.dual.is_some()),
-                                )
-                                .clicked()
-                            {
-                                self.dual = if self.dual.is_some() {
-                                    None
-                                } else {
-                                    Some(Instant::now())
-                                };
-                            }
-                        });
-                        ui.add(
-                            egui::Slider::new(&mut self.settings.volume, 0.0..=1.0)
-                                .show_value(false)
-                                .text(tr(de, "Volume", "Lautstärke")),
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut self.settings.squelch, 0.0..=1.0)
-                                .show_value(false)
-                                .text(tr(de, "Squelch", "Rauschsperre")),
-                        );
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .add_enabled(self.waiting.is_none(), egui::Button::new("DSC call"))
-                                .clicked()
-                            {
-                                self.open_call(CallType::Individual);
-                            }
-                            if ui
-                                .add_enabled(
-                                    self.waiting.as_ref().is_none_or(|(call, _)| {
-                                        call.category != Category::Distress
-                                    }),
-                                    egui::Button::new(
-                                        RichText::new("Distress cover").color(Color32::WHITE),
-                                    )
-                                    .fill(Color32::from_rgb(139, 52, 44)),
-                                )
-                                .clicked()
-                            {
-                                self.open_call(CallType::Distress);
-                            }
-                        });
-                    });
-                });
+                "Local station"
+            });
+            let fix = self.fix();
+            ui.small(format!(
+                "{}    {} UTC",
+                fix_line(&fix),
+                fix.utc.as_deref().unwrap_or("—")
+            ));
+            if self.settings.exam {
+                ui.small(tr(self.settings.german, "Exam mode", "Prüfungsmodus"));
             }
         });
+        if let Some(call) = self.inbox.front() {
+            card(ui, |ui| call_details(ui, call));
+        }
+        if self.compose.is_some() {
+            self.dsc(ui);
+        }
         if self.ship().is_empty()
             && ui
                 .button("Set station MMSI to enable DSC transmission")
@@ -387,7 +189,7 @@ impl Station {
         }
     }
 
-    fn open_call(&mut self, kind: CallType) {
+    pub(crate) fn open_call(&mut self, kind: CallType) {
         self.dual = None;
         self.compose = Some(Composer {
             kind,
@@ -404,41 +206,26 @@ impl Station {
             let composer = self.compose.as_mut().expect("open composer");
             form(ui, composer, false, &self.settings.directory);
             let distress = composer.kind == CallType::Distress;
-            let send = if distress {
-                let button = ui.button("Hold 5 seconds to send distress alert");
-                if button.is_pointer_button_down_on() && button.hovered() && ui.input(|i| i.focused)
-                {
-                    let start = self.hold.get_or_insert_with(Instant::now);
-                    let fraction = start.elapsed().as_secs_f32() / 5.0;
-                    ui.add(egui::ProgressBar::new(fraction.min(1.0)).show_percentage());
-                    fraction >= 1.0
-                } else {
-                    self.hold = None;
-                    false
-                }
-            } else {
-                self.hold = None;
-                ui.button("Transmit call").clicked()
-            };
-            if send {
-                let result = self.compose.as_ref().unwrap().call(
-                    self.ship(),
-                    &self.settings.group,
-                    self.fix(),
-                );
-                match result {
-                    Ok(call) => self.transmit(call),
-                    Err(err) => {
-                        self.notice = err.into();
-                        self.hold = None;
-                    }
-                }
+            if distress {
+                ui.label("Hold the red DIST button on the radio for five seconds.");
+            } else if ui.button("Transmit call").clicked() {
+                self.send_composed();
             }
             if ui.button("Close").clicked() {
                 self.compose = None;
                 self.hold = None;
             }
         });
+    }
+
+    pub(crate) fn send_composed(&mut self) {
+        let Some(form) = &self.compose else {
+            return;
+        };
+        match form.call(self.ship(), &self.settings.group, self.fix()) {
+            Ok(call) => self.transmit(call),
+            Err(err) => self.notice = err.into(),
+        }
     }
 
     fn position_view(&mut self, ui: &mut Ui) {
@@ -869,7 +656,7 @@ impl Station {
     }
 
     fn keyboard(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.text_edit_focused() || egui::Popup::is_any_open(ctx) {
             return;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
@@ -878,41 +665,44 @@ impl Station {
         if self.page != Page::Radio || !self.powered {
             return;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.compose = None;
-            self.hold = None;
-            self.digits.clear();
-            self.dual = None;
-            return;
-        }
-        if self.compose.is_some() {
-            return;
-        }
-        ctx.input(|i| {
-            for event in &i.events {
-                if let egui::Event::Text(text) = event
-                    && text.len() == 1
-                    && text.as_bytes()[0].is_ascii_digit()
-                {
-                    self.digit(text.as_bytes()[0] as char);
-                }
-            }
-            if i.key_pressed(egui::Key::Enter) {
-                self.enter();
-            }
-            if i.key_pressed(egui::Key::F1) && self.waiting.is_none() {
-                self.open_call(CallType::Individual);
-            }
-            if i.key_pressed(egui::Key::F2) {
-                self.page = Page::Position;
-            }
-            if i.key_pressed(egui::Key::F3) {
-                self.page = Page::Directory;
-            }
-            if i.key_pressed(egui::Key::F4) {
-                self.page = Page::Log;
-            }
+        let (cancel, enter, soft, digits) = ctx.input_mut(|i| {
+            let soft = [egui::Key::F1, egui::Key::F2, egui::Key::F3, egui::Key::F4]
+                .into_iter()
+                .position(|key| i.key_pressed(key));
+            let digits: Vec<char> = i
+                .events
+                .iter()
+                .filter_map(|event| {
+                    if let egui::Event::Text(text) = event
+                        && text.len() == 1
+                        && text.as_bytes()[0].is_ascii_digit()
+                    {
+                        text.chars().next()
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            (
+                i.key_pressed(egui::Key::Escape),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+                soft,
+                digits,
+            )
         });
+        if cancel {
+            self.panel_key('C');
+            return;
+        }
+        for digit in digits {
+            self.panel_key(digit);
+        }
+        if enter {
+            self.panel_key('E');
+        }
+        if let Some(key) = soft {
+            self.soft_key(key);
+        }
     }
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
@@ -979,35 +769,34 @@ impl eframe::App for Station {
             .frame(
                 egui::Frame::new()
                     .fill(Color32::from_rgb(16, 28, 35))
-                    .inner_margin(16),
+                    .inner_margin(8),
             )
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("VHF-Sim").size(24.0).strong().color(MINT));
-                    ui.label(tr(de, "Maritime radio trainer", "Seefunk-Simulator"));
-                    ui.separator();
-                    ui.monospace(if self.link.is_some() {
-                        "TCP / ONLINE"
-                    } else {
-                        "LOCAL"
-                    });
-                    if ui.small_button(tr(de, "Full screen", "Vollbild")).clicked() {
-                        self.toggle_fullscreen(&ctx);
-                    }
-                });
-                ui.separator();
                 let previous = self.page;
-                ui.horizontal_wrapped(|ui| {
-                    for (page, en, de_label) in [
-                        (Page::Radio, "Radio", "Funk"),
-                        (Page::Position, "GPS", "GPS"),
-                        (Page::Directory, "Directory", "Verzeichnis"),
-                        (Page::Shore, "Shore station", "Küstenfunk"),
-                        (Page::Network, "Network", "Netzwerk"),
-                        (Page::Log, "Call log", "Rufprotokoll"),
-                        (Page::Settings, "Settings", "Einstellungen"),
-                    ] {
-                        ui.selectable_value(&mut self.page, page, tr(de, en, de_label));
+                egui::MenuBar::new().ui(ui, |ui| {
+                    ui.menu_button(tr(de, "File", "Datei"), |ui| {
+                        self.page_item(ui, Page::Settings, tr(de, "Settings", "Einstellungen"));
+                        self.page_item(ui, Page::Position, "GPS");
+                        self.page_item(ui, Page::Directory, tr(de, "Directory", "Verzeichnis"));
+                    });
+                    ui.menu_button(tr(de, "View", "Ansicht"), |ui| {
+                        self.page_item(ui, Page::Radio, tr(de, "Radio", "Funk"));
+                        self.page_item(ui, Page::Log, tr(de, "Call log", "Rufprotokoll"));
+                        if ui.button(tr(de, "Full screen", "Vollbild")).clicked() {
+                            self.toggle_fullscreen(&ctx);
+                            ui.close();
+                        }
+                    });
+                    ui.menu_button(tr(de, "Communication", "Kommunikation"), |ui| {
+                        self.page_item(ui, Page::Shore, tr(de, "Shore station", "Küstenfunk"));
+                        self.page_item(ui, Page::Network, tr(de, "Network", "Netzwerk"));
+                    });
+                    if self.page != Page::Radio
+                        && ui
+                            .button(tr(de, "Return to radio", "Zurück zum Funkgerät"))
+                            .clicked()
+                    {
+                        self.page = Page::Radio;
                     }
                 });
                 if previous != self.page {
@@ -1051,7 +840,10 @@ impl eframe::App for Station {
                 let sample = image.pixels.iter().step_by(31);
                 assert!(
                     sample.clone().any(|color| color.g() > 160)
-                        && sample.clone().any(|color| color.g() < 80),
+                        && sample.clone().any(|color| color.g() < 80)
+                        && sample.clone().any(
+                            |color| color.r() > 150 && color.r().saturating_sub(color.g()) > 65
+                        ),
                     "The radio display did not render."
                 );
                 viewport.send_viewport_cmd(egui::ViewportCommand::Close);
