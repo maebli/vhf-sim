@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -25,12 +25,55 @@ jobs:
         run: xvfb-run -a cargo +stable run --release --locked -- --smoke-test
       - if: runner.os != 'Linux'
         run: cargo +stable run --release --locked -- --smoke-test
-      - if: runner.os != 'Windows'
-        run: tar -czf vhf-sim.tar.gz -C target/release vhf-sim
-      - uses: actions/upload-artifact@v4
+      - name: Package executable
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp target/release/vhf-sim.exe "dist/vhf-sim-$RUNNER_OS-$RUNNER_ARCH.exe"
+          else
+            tar -czf "dist/vhf-sim-$RUNNER_OS-$RUNNER_ARCH.tar.gz" -C target/release vhf-sim
+          fi
+      - uses: actions/upload-artifact@v7
         with:
           name: vhf-sim-${{ runner.os }}-${{ runner.arch }}
-          path: |
-            vhf-sim.tar.gz
-            target/release/vhf-sim.exe
+          path: dist/
           if-no-files-found: error
+
+  publish:
+    name: Publish desktop downloads
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: desktop-release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: vhf-sim-*
+          path: dist
+          merge-multiple: true
+      - name: Publish tested executables
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          branch_head=$(gh api "repos/$GH_REPO/commits/master" --jq .sha)
+          if [[ "$branch_head" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on master. Skipping this release."
+            exit 0
+          fi
+          tag="desktop-$GITHUB_RUN_NUMBER"
+          assets=(dist/vhf-sim-Windows-X64.exe dist/vhf-sim-macOS-ARM64.tar.gz dist/vhf-sim-Linux-X64.tar.gz)
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          if ! gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+            gh release create "$tag" --target "$GITHUB_SHA" --draft \
+              --title "VHF-Sim desktop build $GITHUB_RUN_NUMBER" \
+              --notes "Download the executable for Windows x64 or extract the archive for macOS Apple Silicon or Linux x64."
+          fi
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft)
+          if [[ "$draft" == "true" ]]; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --draft=false --latest
+          fi
