@@ -10,6 +10,11 @@ use std::io;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
+pub const PRACTICE_SHORE: &str = "002320001";
+pub const PRACTICE_SHIP: &str = "232123456";
+pub const PRACTICE_BEACON: &str = "232123457";
+pub const PRACTICE_FLEET: &str = "023200001";
+
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum PositionMode {
     Gps,
@@ -50,7 +55,7 @@ impl Default for Settings {
         Self {
             ship: String::new(),
             group: String::new(),
-            shore: "002320001".into(),
+            shore: PRACTICE_SHORE.into(),
             shore_group: String::new(),
             gps_lat: 50.8,
             gps_lon: -1.3,
@@ -224,6 +229,7 @@ pub struct Station {
 
 impl Station {
     pub fn new(settings: Settings, locked: Option<String>, smoke: bool) -> Self {
+        let nmea = gps::sample_rmc(settings.gps_lat, settings.gps_lon);
         Self {
             panel_mode: Default::default(),
             lesson: None,
@@ -251,7 +257,7 @@ impl Station {
             name: String::new(),
             contact: String::new(),
             editing_contact: None,
-            nmea: String::new(),
+            nmea,
             hub: None,
             link: None,
             dialing: None,
@@ -480,7 +486,7 @@ impl Station {
     }
 
     pub fn tick(&mut self, ctx: &egui::Context) {
-        if self.settings.speech.enabled && (self.page == Page::Radio || self.practice.is_some()) {
+        if self.page == Page::Radio || self.practice.is_some() {
             self.speech.update();
         } else {
             self.speech = Default::default();

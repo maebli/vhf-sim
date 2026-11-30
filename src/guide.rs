@@ -21,24 +21,31 @@ impl Guide {
         self.open = true;
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    pub fn show(&mut self, ctx: &egui::Context) -> bool {
         if !self.open {
-            return;
+            return false;
         }
         let window = egui::ViewportBuilder::default()
             .with_title("VHF-Sim user guide")
             .with_inner_size([490.0, 620.0])
             .with_min_inner_size([300.0, 240.0]);
+        let mut start_call = false;
         ctx.show_viewport_immediate(Self::viewport(), window, |ui, _| {
             if ui.input(|i| i.viewport().close_requested()) {
                 self.open = false;
                 return;
             }
-            egui::CentralPanel::default().show(ui, |ui| self.contents(ui));
+            egui::CentralPanel::default().show(ui, |ui| {
+                self.contents(ui, &mut start_call);
+            });
         });
+        if start_call {
+            self.open = false;
+        }
+        start_call
     }
 
-    fn contents(&mut self, ui: &mut Ui) {
+    fn contents(&mut self, ui: &mut Ui, start_call: &mut bool) {
         let chapters: Vec<_> = TEXT
             .split("\n## ")
             .skip(1)
@@ -63,6 +70,9 @@ impl Guide {
             .show(ui, |ui| {
                 let (heading, body) = chapters[self.topic];
                 ui.heading(heading);
+                if self.topic == 0 && ui.button("Start guided call").clicked() {
+                    *start_call = true;
+                }
                 for paragraph in body.trim().split("\n\n") {
                     if let Some(caption) = paragraph
                         .strip_prefix("![")

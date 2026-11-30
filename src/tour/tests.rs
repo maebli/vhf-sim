@@ -387,3 +387,111 @@ fn continuous_primary_press_sends_one_distress_alert_after_five_seconds() {
         1
     );
 }
+
+#[test]
+fn guided_call_continues_inline_on_the_assigned_channel() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut operator = Operator::new(Scenario::Harbour);
+    let mut settings = Settings::default();
+    settings.speech.enabled = true;
+    settings.speech.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    settings.speech.chat_model = "operator".into();
+    settings.speech.stt_model = "listener".into();
+    operator.radio = Station::new(settings, None, true);
+    operator.radio.smoke = false;
+    operator.frame(vec![]);
+    operator.label("Play speaking guide");
+    operator.button("Guide me through a call");
+    operator.radio = *operator.radio.lesson.take().unwrap();
+    for _ in 0..8 {
+        operator.frame(vec![]);
+        if operator.radio.waiting.is_some() {
+            break;
+        }
+        let key = operator.radio.lesson_tip().0.unwrap();
+        operator.operate_ring(key, 0);
+    }
+    operator.radio.waiting.as_mut().unwrap().1 -= Duration::from_secs(3);
+    operator.frame(vec![]);
+    assert_eq!(operator.radio.channel, 24);
+    operator.label("3 · Call Harbour by voice");
+    operator.label("Record call (up to 30 s)");
+    assert!(
+        !operator
+            .screen
+            .labels
+            .iter()
+            .any(|(s, _)| s == "Finish" || s == "Speech practice")
+    );
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = BufReader::new(&socket);
+        let mut length = None;
+        for line in (&mut request).lines() {
+            let line = line.unwrap();
+            if line.is_empty() {
+                break;
+            }
+            if let Some(n) = line.to_lowercase().strip_prefix("content-length: ") {
+                length = n.parse().ok();
+            }
+        }
+        let mut body = vec![0; length.unwrap()];
+        request.read_exact(&mut body).unwrap();
+        let body = String::from_utf8(body).unwrap();
+        assert!(body.contains("channel 24") && body.contains("Tern calling Harbour"));
+        let reply = br#"{"choices":[{"message":{"content":"Tern, reading you clearly. Over."}}]}"#;
+        write!(
+            socket,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            reply.len()
+        )
+        .unwrap();
+        socket.write_all(reply).unwrap();
+    });
+    operator.type_value(
+        operator.label("Practice message or transcript").center(),
+        "Tern calling Harbour",
+    );
+    operator.button("Call station");
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        operator.frame(vec![]);
+        if operator.radio.practice.as_ref().unwrap().step().is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    operator.label("Finish");
+    operator.label("Station · CH 24 · Tern, reading you clearly. Over.");
+    server.join().unwrap();
+}
+
+#[test]
+fn position_presets_fill_the_radio_and_nmea_import() {
+    use crate::gps;
+    let mut operator = Operator::new(Scenario::Position);
+    operator.radio = Station::new(Default::default(), None, true);
+    operator.radio.smoke = false;
+    operator.radio.page = Page::Position;
+    operator.frame(vec![]);
+    operator.button("Use Sydney Harbour");
+    operator.button("Import NMEA RMC fix");
+    operator.frame(vec![]);
+    operator.button("Fill from simulated GPS and current UTC");
+    operator.button("Apply sentence");
+    let (latitude, longitude) = gps::SYDNEY_HARBOUR;
+    let fix = operator.radio.fix();
+    assert_eq!(fix.latitude, Some(latitude));
+    assert_eq!(fix.longitude, Some(longitude));
+    assert!(gps::valid_time(fix.utc.as_deref().unwrap()));
+    operator.radio.settings.gps_lat = 41.0;
+    operator.radio.settings.gps_lon = -71.0;
+    operator.frame(vec![]);
+    operator.button("Use current simulated GPS");
+    assert_eq!(operator.radio.settings.manual.latitude, Some(41.0));
+    assert_eq!(operator.radio.settings.manual.longitude, Some(-71.0));
+}

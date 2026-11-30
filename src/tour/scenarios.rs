@@ -39,21 +39,14 @@ pub enum Scenario {
 use Scenario::*;
 
 pub const CATALOG: &[(&str, &[Scenario])] = &[
+    ("Guided speaking", &[Harbour]),
     (
         "Radio controls",
         &[Tune, Keypad, Controls, PowerLimit, InvalidChannel],
     ),
     (
         "Send a call",
-        &[
-            Harbour,
-            Vessel,
-            ManualNumber,
-            Group,
-            Safety,
-            Urgency,
-            CancelRoutine,
-        ],
+        &[Vessel, ManualNumber, Group, Safety, Urgency, CancelRoutine],
     ),
     (
         "Receive a call",
@@ -202,7 +195,7 @@ impl Scenario {
             ]
         };
         match self {
-            Harbour => vec![Send(Transmission::Harbour), Reply],
+            Harbour => vec![Send(Transmission::Harbour), Reply, CallHarbourByVoice],
             Vessel => vec![Send(Transmission::Beacon), Reply],
             ManualNumber => vec![Send(Transmission::Keypad), Reply],
             Group => vec![Send(Transmission::Group)],
@@ -427,11 +420,13 @@ impl Scenario {
                 ),
                 page(
                     Page::Position,
-                    "Set latitude to 50.5 and longitude to −1.5. Click a coordinate to type its value.",
+                    "Select Use Sydney Harbour, or enter latitude 50.5 and longitude −1.5.",
                     |s| {
+                        let fix = &s.settings.manual;
                         s.settings.mode == PositionMode::Manual
-                            && s.fix().latitude == Some(50.5)
-                            && s.fix().longitude == Some(-1.5)
+                            && fix.latitude.zip(fix.longitude).is_some_and(|point| {
+                                point == (50.5, -1.5) || point == crate::gps::SYDNEY_HARBOUR
+                            })
                     },
                 ),
                 page(
@@ -443,11 +438,8 @@ impl Scenario {
             Import => vec![
                 page(
                     Page::Position,
-                    "Expand Import NMEA RMC fix. Apply the supplied sample sentence.",
-                    |s| {
-                        s.settings.mode == PositionMode::Manual
-                            && s.settings.manual.utc.as_deref() == Some("1994-03-23 12:35:19")
-                    },
+                    "Expand Import NMEA RMC fix. Apply the supplied sentence or fill a sample from the simulated GPS and apply it.",
+                    |s| s.settings.mode == PositionMode::Manual && s.notice == "GPS input applied.",
                 ),
                 Read(
                     Page::Position,

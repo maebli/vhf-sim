@@ -4,6 +4,36 @@ const UTC_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
     format_description!("[year]-[month]-[day] [hour]:[minute]:[second]");
 use serde::{Deserialize, Serialize};
 
+pub const SYDNEY_HARBOUR: (f64, f64) = (-33.8500, 151.2200);
+
+pub fn sample_rmc(latitude: f64, longitude: f64) -> String {
+    let now = OffsetDateTime::now_utc();
+    let field = |degrees: f64, width: usize| {
+        let minutes = (degrees.abs() * 60_000.0).round() as u32;
+        format!(
+            "{:0width$}{:02}.{:03}",
+            minutes / 60_000,
+            minutes / 1000 % 60,
+            minutes % 1000
+        )
+    };
+    let body = format!(
+        "GPRMC,{:02}{:02}{:02},A,{},{},{},{},0.0,,{:02}{:02}{:02},,,A",
+        now.hour(),
+        now.minute(),
+        now.second(),
+        field(latitude, 2),
+        if latitude < 0.0 { "S" } else { "N" },
+        field(longitude, 3),
+        if longitude < 0.0 { "W" } else { "E" },
+        now.day(),
+        u8::from(now.month()),
+        now.year() % 100,
+    );
+    let checksum = body.bytes().fold(0, |sum, byte| sum ^ byte);
+    format!("${body}*{checksum:02X}")
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Fix {
     pub latitude: Option<f64>,

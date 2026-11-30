@@ -15,6 +15,7 @@ pub struct SpeechSettings {
     pub tts_model: String,
     pub stt_model: String,
     pub voice: String,
+    pub chat_model: String,
 }
 
 fn configured(value: &str, variable: &str) -> String {
@@ -32,17 +33,36 @@ impl SpeechSettings {
     pub fn tts_model(&self) -> String {
         configured(&self.tts_model, "VHF_TTS_MODEL")
     }
+    pub fn chat_model(&self) -> String {
+        configured(&self.chat_model, "VHF_CHAT_MODEL")
+    }
     pub fn stt_model(&self) -> String {
         configured(&self.stt_model, "VHF_STT_MODEL")
     }
 }
 
+#[derive(Clone)]
+pub struct Exchange {
+    pub channel: u16,
+    pub call: String,
+    pub reply: String,
+}
+
+#[derive(Clone)]
+pub struct RadioContext {
+    pub channel: u16,
+    pub exercise: Option<String>,
+    pub history: Vec<Exchange>,
+}
+
 pub trait SpeechBackend {
+    fn reply(&self, call: &str, context: &RadioContext) -> Result<String, String>;
     fn synthesize(&self, text: &str) -> Result<Vec<u8>, String>;
     fn transcribe(&self, wav: Vec<u8>) -> Result<String, String>;
 }
 
 pub struct AudioApi {
+    chat_model: String,
     client: Client,
     base: Url,
     tts_model: String,
@@ -83,6 +103,7 @@ impl AudioApi {
             .map_err(|_| "Could not initialize the audio API client.")?;
         Ok(Self {
             client,
+            chat_model: settings.chat_model(),
             base,
             tts_model: settings.tts_model(),
             stt_model: settings.stt_model(),
@@ -103,7 +124,7 @@ impl AudioApi {
     fn post(&self, route: &str) -> RequestBuilder {
         let mut url = self.base.clone();
         url.set_path(&format!(
-            "{}/audio/{route}",
+            "{}/{route}",
             self.base.path().trim_end_matches('/')
         ));
         let request = self.client.post(url);
@@ -115,7 +136,7 @@ impl AudioApi {
     }
 }
 
-fn read_response(request: RequestBuilder, limit: u64) -> Result<Vec<u8>, String> {
+fn read_response(operation: &str, request: RequestBuilder, limit: u64) -> Result<Vec<u8>, String> {
     let response: Response = request.send().map_err(|e| {
         if e.is_timeout() {
             "The audio backend timed out."
@@ -125,7 +146,7 @@ fn read_response(request: RequestBuilder, limit: u64) -> Result<Vec<u8>, String>
     })?;
     if !response.status().is_success() {
         return Err(format!(
-            "The audio backend returned HTTP {}. Check the model and access settings.",
+            "{operation} returned HTTP {}. Check the backend and model settings.",
             response.status().as_u16()
         ));
     }
@@ -141,13 +162,52 @@ fn read_response(request: RequestBuilder, limit: u64) -> Result<Vec<u8>, String>
 }
 
 impl SpeechBackend for AudioApi {
+    fn reply(&self, call: &str, context: &RadioContext) -> Result<String, String> {
+        let mut instructions = format!(
+            "This is a fictional maritime VHF voice exercise. The vessel is on channel {}. Play the station being called, or Harbour Radio if no station is named. Answer the substance of the latest transmission in its language. Use the caller's vessel name when known. Keep continuity, vary the wording naturally, and ask a relevant follow-up when needed. Give only the spoken radio reply in one or two short sentences. Use 'over' when expecting an answer. Never claim real rescue dispatch, navigation clearance, or knowledge of real local conditions. Do not narrate actions, teach the UI, or output reasoning.",
+            context.channel
+        );
+        if let Some(exercise) = &context.exercise {
+            instructions.push_str(&format!(" Current simulator exercise: {exercise}."));
+        }
+        let mut messages = vec![serde_json::json!({"role":"system","content":instructions})];
+        for exchange in &context.history {
+            messages.push(serde_json::json!({"role":"user","content":format!("[CH {}] {}",exchange.channel,exchange.call)}));
+            messages.push(serde_json::json!({"role":"assistant","content":exchange.reply}));
+        }
+        messages.push(serde_json::json!({"role":"user","content":call}));
+        let body = serde_json::json!({"model":self.chat_model,"messages":messages,"temperature":0.75,"max_tokens":256,"stream":false});
+        let bytes = read_response(
+            "Station reply",
+            self.post("chat/completions").json(&body),
+            256 * 1024,
+        )?;
+        let json: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "The backend returned an invalid chat response.")?;
+        let content = json["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or_default();
+        let spoken = content
+            .rsplit_once("</think>")
+            .map_or(content, |(_, reply)| reply)
+            .trim();
+        if spoken.is_empty() || spoken.contains("<think>") {
+            return Err("The station returned no spoken reply. Try the call again.".into());
+        }
+        Ok(spoken.chars().take(1500).collect())
+    }
+
     fn synthesize(&self, text: &str) -> Result<Vec<u8>, String> {
         let mut body =
             serde_json::json!({"input": text, "model": self.tts_model, "response_format": "wav"});
         if !self.voice.is_empty() {
             body["voice"] = self.voice.clone().into();
         }
-        read_response(self.post("speech").json(&body), 32 * 1024 * 1024)
+        read_response(
+            "Speech synthesis",
+            self.post("audio/speech").json(&body),
+            32 * 1024 * 1024,
+        )
     }
 
     fn transcribe(&self, wav: Vec<u8>) -> Result<String, String> {
@@ -163,7 +223,11 @@ impl SpeechBackend for AudioApi {
             .part("file", file)
             .text("model", self.stt_model.clone())
             .text("response_format", "json");
-        let bytes = read_response(self.post("transcriptions").multipart(form), 256 * 1024)?;
+        let bytes = read_response(
+            "Transcription",
+            self.post("audio/transcriptions").multipart(form),
+            256 * 1024,
+        )?;
         let reply: Transcript = serde_json::from_slice(&bytes)
             .map_err(|_| "The backend did not return a JSON text field.")?;
         Ok(reply.text)
@@ -177,22 +241,23 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
-    fn compatible_server_receives_only_the_requested_audio_fields() {
+    fn compatible_server_receives_audio_and_conversation_requests() {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let settings = SpeechSettings {
             base_url: format!("http://{}/v1/", listener.local_addr().unwrap()),
             tts_model: "speaker".into(),
             stt_model: "listener".into(),
             voice: "sample".into(),
+            chat_model: "operator".into(),
             ..Default::default()
         };
         let server = std::thread::spawn(move || {
-            for route in ["speech", "transcriptions"] {
+            for route in ["audio/speech", "audio/transcriptions", "chat/completions"] {
                 let (mut socket, _) = listener.accept().unwrap();
                 let mut request = BufReader::new(&socket);
                 let mut start = String::new();
                 request.read_line(&mut start).unwrap();
-                assert_eq!(start, format!("POST /v1/audio/{route} HTTP/1.1\r\n"));
+                assert_eq!(start, format!("POST /v1/{route} HTTP/1.1\r\n"));
                 let mut length = None;
                 for header in (&mut request).lines() {
                     let header = header.unwrap().to_ascii_lowercase();
@@ -206,13 +271,27 @@ mod tests {
                 }
                 let mut body = vec![0; length.unwrap()];
                 request.read_exact(&mut body).unwrap();
-                let response: &[u8] = if route == "speech" {
+                let response: &[u8] = if route == "audio/speech" {
                     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
                     assert_eq!(
                         json,
                         serde_json::json!({"input":"Radio check","model":"speaker","voice":"sample","response_format":"wav"})
                     );
                     b"test audio"
+                } else if route == "chat/completions" {
+                    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(json["model"], "operator");
+                    let messages = json["messages"].as_array().unwrap();
+                    assert!(
+                        messages[0]["content"]
+                            .as_str()
+                            .unwrap()
+                            .contains("channel 72")
+                    );
+                    assert_eq!(messages[1]["content"], "[CH 16] This is Tern.");
+                    assert_eq!(messages[2]["content"], "Tern, go ahead.");
+                    assert_eq!(messages[3]["content"], "Radio check.");
+                    br#"{"choices":[{"message":{"content":"Tern, loud and clear. Over."}}]}"#
                 } else {
                     let form = String::from_utf8(body).unwrap();
                     assert!(form.contains("filename=\"reply.wav\"") && form.contains("test audio"));
@@ -231,6 +310,19 @@ mod tests {
         let api = AudioApi::new(&settings).unwrap();
         let audio = api.synthesize("Radio check").unwrap();
         assert_eq!(api.transcribe(audio).unwrap(), "Radio check");
+        let context = RadioContext {
+            channel: 72,
+            exercise: None,
+            history: vec![Exchange {
+                channel: 16,
+                call: "This is Tern.".into(),
+                reply: "Tern, go ahead.".into(),
+            }],
+        };
+        assert_eq!(
+            api.reply("Radio check.", &context).unwrap(),
+            "Tern, loud and clear. Over."
+        );
         server.join().unwrap();
     }
 

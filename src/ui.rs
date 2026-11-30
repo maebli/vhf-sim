@@ -157,9 +157,19 @@ impl Station {
     }
 
     fn radio_view(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| self.tutorial_menu(ui));
+        ui.strong("Speaking tutorial · Call Harbour");
+        ui.label("Follow the radio buttons, then make a voice call on channel 24. Speaking is optional in every other scenario.");
+        ui.horizontal_wrapped(|ui| {
+            self.tutorial_menu(ui);
+            self.speech.speaking_guide_ui(ui, &mut self.notice);
+        });
         self.faceplate(ui, None);
-        self.speech.practice_ui(ui, &self.settings.speech, None);
+        if self.settings.speech.enabled {
+            ui.collapsing("Speech practice", |ui| {
+                self.speech
+                    .practice_ui(ui, &self.settings.speech, self.channel, None, None);
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             ui.small(if self.link.is_some() {
                 "TCP online"
@@ -244,6 +254,12 @@ impl Station {
         card(ui, |ui| {
             match self.settings.mode {
                 PositionMode::Gps => {
+                    if ui
+                        .button(tr(de, "Use Sydney Harbour", "Sydney Harbour verwenden"))
+                        .clicked()
+                    {
+                        (self.settings.gps_lat, self.settings.gps_lon) = gps::SYDNEY_HARBOUR;
+                    }
                     coordinates(ui, &mut self.settings.gps_lat, &mut self.settings.gps_lon);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(tr(de, "UTC override", "UTC vorgeben"));
@@ -253,6 +269,16 @@ impl Station {
                                 .char_limit(19),
                         );
                     });
+                    if ui
+                        .small_button(tr(
+                            de,
+                            "Use current UTC (live)",
+                            "Aktuelle UTC verwenden (laufend)",
+                        ))
+                        .clicked()
+                    {
+                        self.settings.gps_time.clear();
+                    }
                     if !self.settings.gps_time.is_empty()
                         && !gps::valid_time(&self.settings.gps_time)
                     {
@@ -260,7 +286,12 @@ impl Station {
                     }
                 }
                 PositionMode::Manual => {
-                    edit_fix(ui, &mut self.settings.manual);
+                    edit_fix(
+                        ui,
+                        &mut self.settings.manual,
+                        (self.settings.gps_lat, self.settings.gps_lon),
+                        de,
+                    );
                 }
                 PositionMode::Lost => {
                     ui.label(tr(
@@ -279,6 +310,16 @@ impl Station {
                 "Position aus NMEA-RMC übernehmen",
             ),
             |ui| {
+                if ui
+                    .button(tr(
+                        de,
+                        "Fill from simulated GPS and current UTC",
+                        "Aus simuliertem GPS und aktueller UTC ausfüllen",
+                    ))
+                    .clicked()
+                {
+                    self.nmea = gps::sample_rmc(self.settings.gps_lat, self.settings.gps_lon);
+                }
                 ui.add(
                     egui::TextEdit::singleline(&mut self.nmea)
                         .hint_text("$GPRMC,…*checksum")
@@ -318,6 +359,14 @@ impl Station {
                 ui.add(egui::TextEdit::singleline(&mut self.name).char_limit(32));
             });
             edit_id(ui, "MMSI", &mut self.contact);
+            if self.editing_contact.is_none()
+                && ui
+                    .small_button(tr(de, "Fill example contact", "Beispielkontakt einsetzen"))
+                    .clicked()
+            {
+                self.name = "Pilot".into();
+                self.contact = crate::station::PRACTICE_BEACON.into();
+            }
             ui.horizontal(|ui| {
                 if ui
                     .button(tr(de, "Save station", "Station speichern"))
@@ -404,13 +453,35 @@ impl Station {
             tr(de, "Group MMSI", "Gruppen-MMSI"),
             &mut self.settings.shore_group,
         );
+        if ui
+            .small_button(tr(
+                de,
+                "Fill missing practice MMSIs",
+                "Fehlende Übungs-MMSIs einsetzen",
+            ))
+            .clicked()
+        {
+            if self.settings.shore.is_empty() {
+                self.settings.shore = crate::station::PRACTICE_SHORE.into();
+            }
+            if self.settings.shore_group.is_empty() {
+                self.settings.shore_group = crate::station::PRACTICE_FLEET.into();
+            }
+        }
         ui.checkbox(
             &mut self.settings.monitor_all,
             tr(de, "Monitor all local calls", "Alle lokalen Rufe empfangen"),
         );
         ui.collapsing(
             tr(de, "Station position and UTC", "Stationsposition und UTC"),
-            |ui| edit_fix(ui, &mut self.settings.shore_fix),
+            |ui| {
+                edit_fix(
+                    ui,
+                    &mut self.settings.shore_fix,
+                    (self.settings.gps_lat, self.settings.gps_lon),
+                    de,
+                )
+            },
         );
         if self.link.is_some() {
             ui.label(tr(
@@ -554,6 +625,21 @@ impl Station {
                 tr(de, "Group MMSI", "Gruppen-MMSI"),
                 &mut self.settings.group,
             );
+            if ui
+                .small_button(tr(
+                    de,
+                    "Fill missing practice MMSIs",
+                    "Fehlende Übungs-MMSIs einsetzen",
+                ))
+                .clicked()
+            {
+                if self.locked.is_none() && self.settings.ship.is_empty() {
+                    self.settings.ship = crate::station::PRACTICE_SHIP.into();
+                }
+                if self.settings.group.is_empty() {
+                    self.settings.group = crate::station::PRACTICE_FLEET.into();
+                }
+            }
             ui.checkbox(
                 &mut self.settings.exam,
                 tr(
@@ -717,9 +803,33 @@ fn coordinates(ui: &mut Ui, lat: &mut f64, lon: &mut f64) {
     });
 }
 
-fn edit_fix(ui: &mut Ui, fix: &mut Fix) {
-    let mut lat = fix.latitude.unwrap_or_default();
-    let mut lon = fix.longitude.unwrap_or_default();
+fn edit_fix(ui: &mut Ui, fix: &mut Fix, simulated_gps: (f64, f64), de: bool) {
+    ui.horizontal_wrapped(|ui| {
+        for (label, (lat, lon)) in [
+            (
+                tr(
+                    de,
+                    "Use current simulated GPS",
+                    "Aktuelles simuliertes GPS verwenden",
+                ),
+                simulated_gps,
+            ),
+            (
+                tr(de, "Use Sydney Harbour", "Sydney Harbour verwenden"),
+                gps::SYDNEY_HARBOUR,
+            ),
+        ] {
+            if ui.button(label).clicked() {
+                *fix = Fix {
+                    latitude: Some(lat),
+                    longitude: Some(lon),
+                    utc: Some(gps::now()),
+                };
+            }
+        }
+    });
+    let mut lat = fix.latitude.unwrap_or(simulated_gps.0);
+    let mut lon = fix.longitude.unwrap_or(simulated_gps.1);
     let mut present = fix.latitude.is_some() && fix.longitude.is_some();
     ui.checkbox(&mut present, "Position available");
     ui.add_enabled_ui(present, |ui| coordinates(ui, &mut lat, &mut lon));
@@ -734,6 +844,12 @@ fn edit_fix(ui: &mut Ui, fix: &mut Fix) {
                 .char_limit(19),
         );
     });
+    if ui
+        .small_button(tr(de, "Set UTC to now", "Aktuelle UTC setzen"))
+        .clicked()
+    {
+        time = gps::now();
+    }
     fix.utc = (!time.is_empty()).then_some(time);
     if fix.utc.as_ref().is_some_and(|t| !gps::valid_time(t)) {
         ui.label("Use YYYY-MM-DD HH:MM:SS.");
@@ -750,7 +866,9 @@ impl eframe::App for Station {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.tick(&ctx);
-        self.guide.show(&ctx);
+        if self.guide.show(&ctx) && self.lesson.is_none() {
+            self.start_lesson();
+        }
         if let Some(lesson) = &mut self.lesson {
             lesson.tick(&ctx);
             lesson.keyboard(&ctx);

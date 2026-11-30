@@ -10,9 +10,7 @@ use scenarios::{CATALOG, Scenario};
 use std::time::Duration;
 
 pub const GOLD: Color32 = Color32::from_rgb(255, 208, 95);
-const SHIP: &str = "232123456";
-const BEACON: &str = "232123457";
-const FLEET: &str = "023200001";
+use crate::station::{PRACTICE_BEACON as BEACON, PRACTICE_FLEET as FLEET, PRACTICE_SHIP as SHIP};
 const RMC: &str = "$GPRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W*6A";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -188,6 +186,7 @@ fn channel_tip(digits: &str, channel: u16) -> Tip {
     let second = (channel % 10) as u8;
     let instruction = match channel {
         17 => "Enter 1 then 7 for channel 17.",
+        24 => "Enter 2 then 4 to return to Harbour on channel 24.",
         70 => "Try channel 70. Enter 7 then 0.",
         _ => "Enter 7 then 2 for channel 72.",
     };
@@ -208,6 +207,7 @@ fn channel_tip(digits: &str, channel: u16) -> Tip {
 #[derive(Clone, Copy)]
 enum Step {
     RejectChannel70,
+    CallHarbourByVoice,
     Send(Transmission),
     Reply,
     Clock,
@@ -244,6 +244,9 @@ impl Step {
                             && entry.call.channel == s.channel
                     })
             }
+            Self::CallHarbourByVoice => {
+                !s.settings.speech.can_call_station() || s.speech.finished_call_on(24)
+            }
             Self::RejectChannel70 => {
                 s.channel == 16
                     && s.practice
@@ -259,6 +262,15 @@ impl Step {
     fn tip(self, s: &Station) -> Tip {
         match self {
             Self::Send(goal) => goal.tip(s),
+            Self::CallHarbourByVoice if s.channel != 24 => channel_tip(&s.digits, 24),
+            Self::CallHarbourByVoice if s.settings.speech.stt_model().is_empty() => (
+                None,
+                "Harbour acknowledged on channel 24. Type your vessel name and a radio check, then press Call station.",
+            ),
+            Self::CallHarbourByVoice => (
+                None,
+                "Press Record call and say “Harbour Radio, this is Silver Moon. Radio check, over.” Use your own vessel name if you like. Press Send call for Harbour’s reply.",
+            ),
             Self::Reply => (
                 None,
                 "Wait for the other station to acknowledge. Watch the working channel on the display.",
@@ -459,7 +471,14 @@ impl Station {
     pub fn lesson_tip(&self) -> Tip {
         let p = self.practice.as_ref().unwrap();
         let Some(step) = p.step() else {
-            return (None, p.scenario.result());
+            return if p.scenario == Scenario::Harbour && self.speech.finished_call_on(24) {
+                (
+                    None,
+                    "Harbour replied on channel 24. Continue the conversation or press Finish.",
+                )
+            } else {
+                (None, p.scenario.result())
+            };
         };
         let tip = step.tip(self);
         if self.page == Page::Radio && !self.powered && tip.0 != Some(Target::Power) {
@@ -501,6 +520,7 @@ impl Station {
         let p = self.practice.as_ref().unwrap();
         let scenario = p.scenario;
         let step = p.step();
+        let phase_index = p.index;
         let (target, tip) = self.lesson_tip();
         let mut restart = false;
         let mut exit = false;
@@ -521,11 +541,37 @@ impl Station {
                         })
                         .clicked();
                 });
+                if scenario == Scenario::Harbour {
+                    let phases = ["1 · Send digital call", "2 · Wait for channel 24", "3 · Call Harbour by voice"];
+                    ui.horizontal_wrapped(|ui| {
+                        for (index, phase) in phases.iter().enumerate() {
+                            if step.is_some() && index == phase_index {
+                                ui.strong(*phase);
+                            } else {
+                                ui.weak(*phase);
+                            }
+                        }
+                    });
+                    if !self.settings.speech.can_call_station() {
+                        ui.small("For the voice step, enable speech practice and set an API URL, a station reply model and a speech-to-text model in File → Settings.");
+                    } else if self.settings.speech.stt_model().is_empty() {
+                        ui.small("Typed calls are available. Add a speech-to-text model in File → Settings to use the microphone.");
+                    }
+                    if matches!(step, Some(Step::Send(_) | Step::Reply)) {
+                        self.speech.speaking_guide_ui(ui, &mut self.notice);
+                    }
+                }
                 ui.label(
                     egui::RichText::new(tip)
                         .size(15.0)
                         .color(Color32::from_rgb(245, 241, 226)),
                 );
+                if matches!(step, Some(Step::CallHarbourByVoice))
+                    && ui.small_button("Skip voice call").clicked()
+                {
+                    self.speech = Default::default();
+                    self.next_step();
+                }
                 if matches!(step, Some(Step::Read(..))) && ui.button("Finish review").clicked() {
                     self.next_step();
                 }
@@ -548,8 +594,21 @@ impl Station {
         egui::ScrollArea::vertical()
             .id_salt(self.page as u8)
             .show(ui, |ui| {
-                self.speech
-                    .practice_ui(ui, &self.settings.speech, Some(tip));
+                let harbour_voice = matches!(step, Some(Step::CallHarbourByVoice) | None)
+                    && self.powered
+                    && self.channel == 24
+                    && self.settings.speech.can_call_station();
+                if scenario != Scenario::Harbour || harbour_voice {
+                    self.speech.practice_ui(
+                        ui,
+                        &self.settings.speech,
+                        self.channel,
+                        Some(scenario.title()),
+                        Some(tip),
+                    );
+                } else {
+                    self.speech.read_step_ui(ui, &self.settings.speech, tip);
+                }
                 match self.page {
                     Page::Radio => self.faceplate(ui, target),
                     Page::Shore => self.shore_view(ui),
